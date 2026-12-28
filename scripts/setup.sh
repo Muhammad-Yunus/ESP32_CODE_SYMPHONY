@@ -204,6 +204,32 @@ confirm_detected_location() {
   done
 }
 
+# Cari toolchain Espressif di $IDF_TOOLS_PATH / ~/.espressif / /opt/espressif (versi terbaru dulu)
+find_espressif_tool() {
+  local tool="$1"
+  local -a roots=("${IDF_TOOLS_PATH:-}" "$HOME/.espressif" "/opt/espressif")
+  local root matches=""
+  for root in "${roots[@]}"; do
+    [[ -n "$root" && -d "$root" ]] || continue
+    case "$tool" in
+      python)
+        matches="$(find "$root/python_env" -maxdepth 3 -type f \( -name python3 -o -name python \) -executable 2>/dev/null | sort -Vr | head -n 1 || true)"
+        ;;
+      cmake)
+        matches="$(find "$root/tools/cmake" -maxdepth 3 -type f -name cmake -executable 2>/dev/null | sort -Vr | head -n 1 || true)"
+        ;;
+      ninja)
+        matches="$(find "$root/tools/ninja" -maxdepth 2 -type f -name ninja -executable 2>/dev/null | sort -Vr | head -n 1 || true)"
+        ;;
+    esac
+    if [[ -n "$matches" ]]; then
+      echo "$matches"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Helper pengecekan command generik
 check_and_install_cmd() {
   local label="$1"
@@ -211,17 +237,26 @@ check_and_install_cmd() {
   local ver_cmd="$3"
   local install_fn="$4"
   local verify_fn="${5:-}"
+  local preferred_path="${6:-}"
   CONFIRMED_PATH=""
 
   echo ""
   echo -e "${C_BOLD}>> Memeriksa: ${label}${C_RESET}"
 
   local found_path=""
-  found_path="$(command -v "$cmd" 2>/dev/null || true)"
+  if [[ -n "$preferred_path" && -x "$preferred_path" ]]; then
+    found_path="$preferred_path"
+  else
+    found_path="$(command -v "$cmd" 2>/dev/null || true)"
+  fi
 
   if [[ -n "$found_path" ]]; then
     local ver=""
-    ver="$(eval "$ver_cmd" 2>&1 | head -n 1 || true)"
+    if [[ -n "$preferred_path" && "$found_path" == "$preferred_path" ]]; then
+      ver="$("$found_path" --version 2>&1 | head -n 1 || true)"
+    else
+      ver="$(eval "$ver_cmd" 2>&1 | head -n 1 || true)"
+    fi
     confirm_detected_location "$label" "$found_path" "$ver" "exec"
     local rc=$?
     if [[ $rc -eq 0 ]]; then
@@ -433,35 +468,44 @@ ask_esp_idf_action() {
   done
 }
 
+find_esp_idf_installations() {
+  local -a roots=("${IDF_PATH:-}" "$HOME/esp" "$HOME/.espressif" "${IDF_TOOLS_PATH:-}" "/opt/esp-idf" "/opt/esp" "/opt/espressif")
+  local root
+  local -A seen=()
+  for root in "${roots[@]}"; do
+    [[ -n "$root" && -d "$root" ]] || continue
+    if [[ -f "$root/export.sh" ]]; then
+      local norm="${root%/}"
+      if [[ -z "${seen[$norm]:-}" ]]; then
+        seen["$norm"]=1
+        echo "$norm"
+      fi
+      continue
+    fi
+    while IFS= read -r export_file; do
+      [[ -n "$export_file" ]] || continue
+      local dir="${export_file%/export.sh}"
+      if [[ -z "${seen[$dir]:-}" ]]; then
+        seen["$dir"]=1
+        echo "$dir"
+      fi
+    done < <(find "$root" -maxdepth 4 \
+      \( -name .git -o -name components -o -name examples -o -name docs -o -name tools -o -name python_env -o -name node_modules -o -name dist -o -name managed_components -o -name test_apps -o -name build \) -prune \
+      -o -type f -name export.sh -print 2>/dev/null || true)
+  done
+}
+
 check_and_install_esp_idf() {
   echo ""
   echo -e "${C_BOLD}>> Memeriksa: ESP-IDF SDK & Embedded Toolchains${C_RESET}"
 
-  local candidate=""
-  local -a search_paths=(
-    "${IDF_PATH:-}"
-    "$HOME/esp/esp-idf"
-    "$HOME/.espressif/esp-idf"
-    "/opt/esp-idf"
-    "/opt/esp/esp-idf"
-  )
-  local d
-  for root in "$HOME/esp" "/opt/esp"; do
-    if [[ -d "$root" ]]; then
-      for d in "$root"/* "$root"/*/esp-idf; do
-        [[ -d "$d" ]] && search_paths+=("$d")
-      done
-    fi
-  done
+  local -a idf_matches=()
+  while IFS= read -r p; do
+    [[ -n "$p" ]] && idf_matches+=("$p")
+  done < <(find_esp_idf_installations | sort -Vr)
 
-  for p in "${search_paths[@]}"; do
-    if [[ -n "$p" && -f "$p/export.sh" ]]; then
-      candidate="$p"
-      break
-    fi
-  done
-
-  if [[ -n "$candidate" ]]; then
+  if [[ ${#idf_matches[@]} -eq 1 ]]; then
+    local candidate="${idf_matches[0]}"
     local ver
     ver="$(read_idf_version "$candidate")"
     confirm_detected_location "ESP-IDF SDK" "$candidate" "$ver" "idf"
@@ -474,7 +518,55 @@ check_and_install_esp_idf() {
     return 0
   fi
 
-  print_warn "ESP-IDF SDK tidak ditemukan di IDF_PATH maupun lokasi standar (~/esp/*, /opt/esp/*)."
+  if [[ ${#idf_matches[@]} -gt 1 ]]; then
+    echo -e "  ${C_GREEN}Ditemukan ${#idf_matches[@]} instalasi ESP-IDF:${C_RESET}"
+    for i in "${!idf_matches[@]}"; do
+      local v
+      v="$(read_idf_version "${idf_matches[$i]}")"
+      echo "    [$((i + 1))] ${idf_matches[$i]} ($v)"
+    done
+    if [[ $CHECK_ONLY -eq 1 ]]; then
+      verify_esp_idf_path "${idf_matches[0]}"
+      return 0
+    fi
+    local pick=""
+    while true; do
+      read -r -p "  Pilih nomor [1-${#idf_matches[@]}], [P]ath custom, atau [S]kip (default 1): " pick </dev/tty || pick="1"
+      pick="${pick:-1}"
+      case "$pick" in
+        [Ss]|[Ss][Kk][Ii][Pp])
+          record_summary "ESP-IDF SDK" "SKIP" "-"
+          return 0
+          ;;
+        [Pp]|[Pp][Aa][Tt][Hh]|[Cc][Uu][Ss][Tt][Oo][Mm])
+          while true; do
+            local custom=""
+            read -r -p "  Masukkan lokasi folder ESP-IDF yang berisi export.sh (atau Enter untuk skip): " custom </dev/tty || custom=""
+            if [[ -z "$custom" ]]; then
+              record_summary "ESP-IDF SDK" "SKIP" "-"
+              return 0
+            fi
+            custom="${custom/#\~/$HOME}"
+            if [[ -f "$custom/export.sh" ]]; then
+              print_ok "Lokasi ESP-IDF custom valid: $custom"
+              verify_esp_idf_path "$custom"
+              return 0
+            fi
+            print_warn "File 'export.sh' tidak ditemukan di '$custom'."
+          done
+          ;;
+        *)
+          if [[ "$pick" =~ ^[0-9]+$ ]] && (( pick >= 1 && pick <= ${#idf_matches[@]} )); then
+            verify_esp_idf_path "${idf_matches[$((pick - 1))]}"
+            return 0
+          fi
+          print_warn "Pilihan tidak valid."
+          ;;
+      esac
+    done
+  fi
+
+  print_warn "ESP-IDF SDK tidak ditemukan di IDF_PATH, ~/esp, ~/.espressif, /opt/espressif, maupun /opt/esp."
   echo -e "  ${C_GRAY}Catatan: Aplikasi web & code generator berjalan tanpa ESP-IDF, tapi build/flash lokal memerlukannya.${C_RESET}"
 
   IDF_ACTION="skip"
@@ -697,20 +789,24 @@ echo -e "Project Root    : ${C_BOLD}${PROJECT_ROOT}${C_RESET}"
 echo -e "Package Manager : ${C_BOLD}${PKG_MGR}${C_RESET}"
 echo -e "Mode            : ${C_BOLD}$([[ $CHECK_ONLY -eq 1 ]] && echo 'CHECK ONLY' || echo 'INTERAKTIF')${C_RESET}"
 
-# 1. Utilitas dasar & Build Tools (untuk native better-sqlite3 & ESP-IDF)
+# 1. Utilitas dasar & Build Tools (utamakan toolchain Espressif di ~/.espressif / /opt/espressif)
+ESP_PY="$(find_espressif_tool python || true)"
+ESP_CMAKE="$(find_espressif_tool cmake || true)"
+ESP_NINJA="$(find_espressif_tool ninja || true)"
+
 check_and_install_cmd "Git" "git" "git --version" "install_git"
 check_and_install_cmd "cURL" "curl" "curl --version" "install_curl"
 check_and_install_cmd "C/C++ Compiler (g++ / build-essential)" "g++" "g++ --version" "install_build_tools"
 check_and_install_cmd "Make" "make" "make --version" "install_build_tools"
-check_and_install_cmd "Python 3" "python3" "python3 --version" "install_python"
+check_and_install_cmd "Python 3" "python3" "python3 --version" "install_python" "" "$ESP_PY"
 
 # 2. Runtime Node.js & npm
 check_and_install_cmd "Node.js (>= 20 LTS)" "node" "node --version" "install_nodejs" "verify_node_version"
 check_and_install_cmd "npm" "npm" "npm --version" "install_nodejs"
 
 # 3. Toolchain Build Embedded (ESP-IDF Prerequisites)
-check_and_install_cmd "CMake" "cmake" "cmake --version" "install_cmake"
-check_and_install_cmd "Ninja Build" "ninja" "ninja --version" "install_ninja"
+check_and_install_cmd "CMake" "cmake" "cmake --version" "install_cmake" "" "$ESP_CMAKE"
+check_and_install_cmd "Ninja Build" "ninja" "ninja --version" "install_ninja" "" "$ESP_NINJA"
 check_and_install_cmd "ccache (Opsional)" "ccache" "ccache --version" "install_ccache"
 check_and_install_cmd "dfu-util (Opsional)" "dfu-util" "dfu-util --version" "install_dfu_util"
 check_linux_system_libs

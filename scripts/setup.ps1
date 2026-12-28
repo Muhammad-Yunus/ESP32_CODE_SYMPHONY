@@ -153,12 +153,148 @@ function Install-WithWinget {
     return $ok
 }
 
+function Get-EspressifToolRoots {
+    $roots = @()
+    if ($env:IDF_TOOLS_PATH) { $roots += $env:IDF_TOOLS_PATH }
+    if ($env:USERPROFILE) { $roots += (Join-Path $env:USERPROFILE '.espressif') }
+    $roots += 'C:\Espressif'
+    $unique = @()
+    $seen = @{}
+    foreach ($r in $roots) {
+        if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
+            $key = $r.TrimEnd('\').ToLowerInvariant()
+            if (-not $seen.ContainsKey($key)) {
+                $seen[$key] = $true
+                $unique += $r
+            }
+        }
+    }
+    return $unique
+}
+
+function Find-EspressifToolPaths {
+    param([ValidateSet('python', 'cmake', 'ninja')][string]$ToolName)
+    $results = @()
+    foreach ($root in (Get-EspressifToolRoots)) {
+        switch ($ToolName) {
+            'python' {
+                $pyEnvRoot = Join-Path $root 'python_env'
+                if (Test-Path -LiteralPath $pyEnvRoot -PathType Container) {
+                    Get-ChildItem -LiteralPath $pyEnvRoot -Directory -ErrorAction SilentlyContinue |
+                        Sort-Object Name -Descending |
+                        ForEach-Object {
+                            $exe = Join-Path $_.FullName 'Scripts\python.exe'
+                            if (Test-Path -LiteralPath $exe -PathType Leaf) { $results += $exe }
+                        }
+                }
+            }
+            'cmake' {
+                $cmakeRoot = Join-Path $root 'tools\cmake'
+                if (Test-Path -LiteralPath $cmakeRoot -PathType Container) {
+                    Get-ChildItem -LiteralPath $cmakeRoot -Directory -ErrorAction SilentlyContinue |
+                        Sort-Object {
+                            $v = $null
+                            if ([version]::TryParse(($_.Name -replace '[^0-9.]', ''), [ref]$v)) { $v } else { [version]'0.0.0' }
+                        } -Descending |
+                        ForEach-Object {
+                            $exe = Join-Path $_.FullName 'bin\cmake.exe'
+                            if (Test-Path -LiteralPath $exe -PathType Leaf) { $results += $exe }
+                        }
+                }
+            }
+            'ninja' {
+                $ninjaRoot = Join-Path $root 'tools\ninja'
+                if (Test-Path -LiteralPath $ninjaRoot -PathType Container) {
+                    Get-ChildItem -LiteralPath $ninjaRoot -Directory -ErrorAction SilentlyContinue |
+                        Sort-Object {
+                            $v = $null
+                            if ([version]::TryParse(($_.Name -replace '[^0-9.]', ''), [ref]$v)) { $v } else { [version]'0.0.0' }
+                        } -Descending |
+                        ForEach-Object {
+                            $exe = Join-Path $_.FullName 'ninja.exe'
+                            if (Test-Path -LiteralPath $exe -PathType Leaf) { $results += $exe }
+                        }
+                }
+            }
+        }
+    }
+    return $results
+}
+
+function Find-EspIdfInstallations {
+    $found = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    $skipNames = @('.git', 'components', 'examples', 'docs', 'tools', 'python_env', 'node_modules', 'dist', 'managed_components', 'test_apps', 'build')
+
+    $addIfIdf = {
+        param([string]$Dir)
+        if (-not $Dir) { return }
+        $norm = $Dir.TrimEnd('\')
+        $key = $norm.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { return }
+        if (Test-Path -LiteralPath (Join-Path $norm 'export.bat') -PathType Leaf) {
+            $seen[$key] = $true
+            $found.Add($norm)
+        }
+    }
+
+    if ($env:IDF_PATH) { & $addIfIdf $env:IDF_PATH }
+
+    $roots = @('C:\Espressif', 'C:\esp')
+    if ($env:USERPROFILE) {
+        $roots += (Join-Path $env:USERPROFILE 'esp')
+        $roots += (Join-Path $env:USERPROFILE '.espressif')
+    }
+    if ($env:IDF_TOOLS_PATH) { $roots += $env:IDF_TOOLS_PATH }
+
+    $visited = @{}
+    $queue = New-Object System.Collections.Generic.Queue[object]
+    foreach ($r in $roots) {
+        if ($r -and (Test-Path -LiteralPath $r -PathType Container)) {
+            $rk = $r.TrimEnd('\').ToLowerInvariant()
+            if (-not $visited.ContainsKey($rk)) {
+                $visited[$rk] = $true
+                $queue.Enqueue(@{ Path = $r.TrimEnd('\'); Depth = 0 })
+            }
+        }
+    }
+
+    while ($queue.Count -gt 0) {
+        $item = $queue.Dequeue()
+        $cur = $item.Path
+        $depth = $item.Depth
+
+        if (Test-Path -LiteralPath (Join-Path $cur 'export.bat') -PathType Leaf) {
+            & $addIfIdf $cur
+            continue
+        }
+        if ($depth -ge 4) { continue }
+
+        Get-ChildItem -LiteralPath $cur -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $nm = $_.Name.ToLowerInvariant()
+            if ($skipNames -contains $nm) { return }
+            $ck = $_.FullName.TrimEnd('\').ToLowerInvariant()
+            if (-not $visited.ContainsKey($ck)) {
+                $visited[$ck] = $true
+                $queue.Enqueue(@{ Path = $_.FullName.TrimEnd('\'); Depth = $depth + 1 })
+            }
+        }
+    }
+
+    return ($found | Sort-Object {
+        $ver = Read-IdfVersion -Dir $_
+        $v = $null
+        if ([version]::TryParse(($ver -replace '^v', '' -replace '[^0-9.]', ''), [ref]$v)) { $v } else { [version]'0.0.0' }
+    } -Descending)
+}
+
 function Check-And-InstallCommand {
     param(
         [string]$Label,
         [string]$CommandName,
         [string[]]$VersionArgs,
         [string]$WingetId,
+        [string[]]$PreferredPaths = @(),
         [string[]]$FallbackPaths = @(),
         [scriptblock]$PostVerify = $null,
         [string[]]$ExtraWingetArgs = @()
@@ -167,8 +303,18 @@ function Check-And-InstallCommand {
     Write-Host ""
     Write-Host ">> Memeriksa: $Label" -ForegroundColor White
 
-    $cmd = Get-Command $CommandName -ErrorAction SilentlyContinue | Select-Object -First 1
-    $foundPath = if ($cmd) { $cmd.Source } else { $null }
+    $foundPath = $null
+    foreach ($pp in $PreferredPaths) {
+        if ($pp -and (Test-Path -LiteralPath $pp -PathType Leaf)) {
+            $foundPath = $pp
+            break
+        }
+    }
+
+    if (-not $foundPath) {
+        $cmd = Get-Command $CommandName -ErrorAction SilentlyContinue | Select-Object -First 1
+        $foundPath = if ($cmd) { $cmd.Source } else { $null }
+    }
 
     if (-not $foundPath) {
         foreach ($fp in $FallbackPaths) {
@@ -359,36 +505,10 @@ function Check-EspIdf {
     Write-Host ""
     Write-Host ">> Memeriksa: ESP-IDF SDK & Embedded Toolchains" -ForegroundColor White
 
-    $candidates = @()
-    if ($env:IDF_PATH) { $candidates += $env:IDF_PATH }
-    $candidates += @(
-        'C:\esp\esp-idf',
-        (Join-Path $env:USERPROFILE 'esp\esp-idf'),
-        'C:\Espressif\frameworks\esp-idf'
-    )
-    foreach ($root in @('C:\esp', (Join-Path $env:USERPROFILE 'esp'))) {
-        if (Test-Path -LiteralPath $root -PathType Container) {
-            Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-                $candidates += $_.FullName
-                $candidates += (Join-Path $_.FullName 'esp-idf')
-            }
-        }
-    }
-    if (Test-Path 'C:\Espressif\frameworks') {
-        Get-ChildItem 'C:\Espressif\frameworks' -Directory -Filter 'esp-idf*' -ErrorAction SilentlyContinue | ForEach-Object {
-            $candidates += $_.FullName
-        }
-    }
+    $matches = @(Find-EspIdfInstallations)
 
-    $detected = $null
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path -LiteralPath (Join-Path $c 'export.bat') -PathType Leaf)) {
-            $detected = $c
-            break
-        }
-    }
-
-    if ($detected) {
+    if ($matches.Count -eq 1) {
+        $detected = $matches[0]
         $ver = Read-IdfVersion -Dir $detected
         $confirmed = Confirm-DetectedLocation -Label 'ESP-IDF SDK' -DetectedPath $detected -VersionInfo $ver -CheckType 'Idf'
         if (-not $confirmed) {
@@ -399,7 +519,51 @@ function Check-EspIdf {
         return
     }
 
-    Write-Warn "ESP-IDF SDK tidak ditemukan di IDF_PATH maupun lokasi standar (C:\esp\*, %USERPROFILE%\esp\*, C:\Espressif\frameworks)."
+    if ($matches.Count -gt 1) {
+        Write-Host "  Ditemukan $($matches.Count) instalasi ESP-IDF:" -ForegroundColor Green
+        for ($i = 0; $i -lt $matches.Count; $i++) {
+            $v = Read-IdfVersion -Dir $matches[$i]
+            Write-Host "    [$($i + 1)] $($matches[$i]) ($v)"
+        }
+        if ($CheckOnly) {
+            Verify-EspIdfPath -IdfDir $matches[0]
+            return
+        }
+        while ($true) {
+            $pick = Read-Host "  Pilih nomor [1-$($matches.Count)], [P]ath custom, atau [S]kip (default 1)"
+            if ([string]::IsNullOrWhiteSpace($pick)) { $pick = '1' }
+            $pl = $pick.Trim().ToLowerInvariant()
+            if ($pl -in @('s', 'skip')) {
+                Add-Summary -Name 'ESP-IDF SDK' -Status 'SKIP' -Location '-'
+                return
+            }
+            if ($pl -in @('p', 'path', 'custom')) {
+                break
+            }
+            $idx = 0
+            if ([int]::TryParse($pl, [ref]$idx) -and $idx -ge 1 -and $idx -le $matches.Count) {
+                Verify-EspIdfPath -IdfDir $matches[$idx - 1]
+                return
+            }
+            Write-Warn "Pilihan tidak valid."
+        }
+        while ($true) {
+            $custom = Read-Host "  Masukkan lokasi folder ESP-IDF yang berisi export.bat (atau Enter untuk skip)"
+            if ([string]::IsNullOrWhiteSpace($custom)) {
+                Add-Summary -Name 'ESP-IDF SDK' -Status 'SKIP' -Location '-'
+                return
+            }
+            $custom = $custom.Trim().Trim('"')
+            if (Test-Path -LiteralPath (Join-Path $custom 'export.bat') -PathType Leaf) {
+                Write-Ok "Lokasi ESP-IDF custom valid: $custom"
+                Verify-EspIdfPath -IdfDir $custom
+                return
+            }
+            Write-Warn "File 'export.bat' tidak ditemukan di '$custom'."
+        }
+    }
+
+    Write-Warn "ESP-IDF SDK tidak ditemukan di IDF_PATH, C:\Espressif, C:\esp, maupun %USERPROFILE%\esp."
     Write-Host "  Catatan: Aplikasi web & code generator berjalan tanpa ESP-IDF, tapi build/flash lokal memerlukannya." -ForegroundColor Gray
 
     $action = Prompt-EspIdfAction
@@ -591,9 +755,13 @@ Write-Host "Project Root : $ProjectRoot"
 Write-Host "winget       : $(if (Has-Winget) { 'Tersedia' } else { 'Tidak tersedia' })"
 Write-Host "Mode         : $(if ($CheckOnly) { 'CHECK ONLY' } else { 'INTERAKTIF' })"
 
-# 1. Tool dasar & compiler
+# 1. Tool dasar & compiler (utamakan toolchain Espressif di %USERPROFILE%\.espressif & C:\Espressif)
+$espPyPaths = @(Find-EspressifToolPaths -ToolName 'python')
+$espCmakePaths = @(Find-EspressifToolPaths -ToolName 'cmake')
+$espNinjaPaths = @(Find-EspressifToolPaths -ToolName 'ninja')
+
 Check-And-InstallCommand -Label 'Git' -CommandName 'git' -VersionArgs @('--version') -WingetId 'Git.Git' -FallbackPaths @('C:\Program Files\Git\cmd\git.exe')
-Check-And-InstallCommand -Label 'Python 3' -CommandName 'python' -VersionArgs @('--version') -WingetId 'Python.Python.3.12'
+Check-And-InstallCommand -Label 'Python 3' -CommandName 'python' -VersionArgs @('--version') -WingetId 'Python.Python.3.12' -PreferredPaths $espPyPaths
 Check-VsBuildTools
 
 # 2. Runtime Node.js & npm
@@ -610,8 +778,8 @@ Check-And-InstallCommand -Label 'Node.js (>= 20 LTS)' -CommandName 'node' -Versi
 Check-And-InstallCommand -Label 'npm' -CommandName 'npm' -VersionArgs @('--version') -WingetId 'OpenJS.NodeJS.LTS' -FallbackPaths @('C:\Program Files\nodejs\npm.cmd')
 
 # 3. Toolchain Build Embedded (ESP-IDF Prerequisites)
-Check-And-InstallCommand -Label 'CMake' -CommandName 'cmake' -VersionArgs @('--version') -WingetId 'Kitware.CMake' -FallbackPaths @('C:\Program Files\CMake\bin\cmake.exe')
-Check-And-InstallCommand -Label 'Ninja Build' -CommandName 'ninja' -VersionArgs @('--version') -WingetId 'Ninja-build.Ninja'
+Check-And-InstallCommand -Label 'CMake' -CommandName 'cmake' -VersionArgs @('--version') -WingetId 'Kitware.CMake' -PreferredPaths $espCmakePaths -FallbackPaths @('C:\Program Files\CMake\bin\cmake.exe')
+Check-And-InstallCommand -Label 'Ninja Build' -CommandName 'ninja' -VersionArgs @('--version') -WingetId 'Ninja-build.Ninja' -PreferredPaths $espNinjaPaths
 
 # 4. ESP-IDF SDK & Xtensa/RISC-V Toolchains
 Check-EspIdf
