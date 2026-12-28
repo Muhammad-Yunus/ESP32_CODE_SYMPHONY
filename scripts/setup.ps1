@@ -304,6 +304,57 @@ function Check-VsBuildTools {
     Add-Summary -Name 'VS C++ Build Tools' -Status 'GAGAL VERIFIKASI' -Location '-'
 }
 
+function Verify-EspIdfPath {
+    param([string]$IdfDir)
+    $ver = Read-IdfVersion -Dir $IdfDir
+    Write-Info "Memverifikasi idf.py & cross-compiler di '$IdfDir' ($ver) via export.bat..."
+    $exportBat = Join-Path $IdfDir 'export.bat'
+    $checkCmd = "call `"$exportBat`" >nul 2>&1 && (where idf.py 2>nul & where xtensa-esp32-elf-gcc 2>nul & where xtensa-esp32s3-elf-gcc 2>nul & where riscv32-esp-elf-gcc 2>nul)"
+    $tcOut = & cmd.exe /d /s /c $checkCmd 2>$null
+    if ($tcOut) {
+        foreach ($line in $tcOut) {
+            if ($line.Trim()) { Write-Ok "  Toolchain: $line" }
+        }
+        Add-Summary -Name 'ESP-IDF SDK' -Status 'OK (Terkonfirmasi)' -Location "$IdfDir ($ver)"
+        return
+    }
+
+    Write-Warn "ESP-IDF ditemukan ($ver), tetapi toolchains belum terinstal."
+    if (Ask-InstallOrSkip -Label "ESP-IDF Tools ($IdfDir\install.bat all)") {
+        $installBat = Join-Path $IdfDir 'install.bat'
+        & cmd.exe /d /s /c "call `"$installBat`" all"
+        if ($LASTEXITCODE -eq 0) {
+            $verOut = & cmd.exe /d /s /c "call `"$exportBat`" >nul 2>&1 && idf.py --version" 2>&1
+            if ($verOut -match 'ESP-IDF') {
+                Write-Ok "Verifikasi ESP-IDF berhasil: $verOut"
+                Add-Summary -Name 'ESP-IDF SDK' -Status 'TERINSTAL & OK' -Location "$IdfDir ($ver)"
+            } else {
+                Add-Summary -Name 'ESP-IDF SDK' -Status 'GAGAL VERIFIKASI' -Location $IdfDir
+            }
+        } else {
+            Add-Summary -Name 'ESP-IDF SDK' -Status 'GAGAL' -Location $IdfDir
+        }
+    } else {
+        Add-Summary -Name 'ESP-IDF SDK' -Status 'OK (Tools di-skip)' -Location "$IdfDir ($ver)"
+    }
+}
+
+function Prompt-EspIdfAction {
+    if ($CheckOnly) {
+        Write-Host "  (-CheckOnly aktif: instalasi dilewati)" -ForegroundColor Gray
+        return 'skip'
+    }
+    while ($true) {
+        $ans = Read-Host "  'ESP-IDF SDK' belum terdeteksi. Pilih aksi: [I]nstal baru / [P]ath custom / [S]kip"
+        switch ($ans.Trim().ToLowerInvariant()) {
+            { $_ -in @('i', 'instal', 'install') } { return 'install' }
+            { $_ -in @('p', 'path', 'custom', 'lokasi') } { return 'path' }
+            { $_ -in @('s', 'skip', 'n', 'no', 'tidak') } { return 'skip' }
+            default { Write-Host "  Masukkan I (instal), P (input path yang sudah ada), atau S (skip)." -ForegroundColor Gray }
+        }
+    }
+}
+
 function Check-EspIdf {
     Write-Host ""
     Write-Host ">> Memeriksa: ESP-IDF SDK & Embedded Toolchains" -ForegroundColor White
@@ -315,6 +366,14 @@ function Check-EspIdf {
         (Join-Path $env:USERPROFILE 'esp\esp-idf'),
         'C:\Espressif\frameworks\esp-idf'
     )
+    foreach ($root in @('C:\esp', (Join-Path $env:USERPROFILE 'esp'))) {
+        if (Test-Path -LiteralPath $root -PathType Container) {
+            Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $candidates += $_.FullName
+                $candidates += (Join-Path $_.FullName 'esp-idf')
+            }
+        }
+    }
     if (Test-Path 'C:\Espressif\frameworks') {
         Get-ChildItem 'C:\Espressif\frameworks' -Directory -Filter 'esp-idf*' -ErrorAction SilentlyContinue | ForEach-Object {
             $candidates += $_.FullName
@@ -336,44 +395,33 @@ function Check-EspIdf {
             Add-Summary -Name 'ESP-IDF SDK' -Status 'SKIP (Path ditolak)' -Location '-'
             return
         }
-
-        Write-Info "Memverifikasi idf.py & cross-compiler via export.bat..."
-        $exportBat = Join-Path $confirmed 'export.bat'
-        $checkCmd = "call `"$exportBat`" >nul 2>&1 && (where idf.py 2>nul & where xtensa-esp32-elf-gcc 2>nul & where xtensa-esp32s3-elf-gcc 2>nul & where riscv32-esp-elf-gcc 2>nul)"
-        $tcOut = & cmd.exe /d /s /c $checkCmd 2>$null
-        if ($tcOut) {
-            foreach ($line in $tcOut) {
-                if ($line.Trim()) { Write-Ok "  Toolchain: $line" }
-            }
-            Add-Summary -Name 'ESP-IDF SDK' -Status 'OK (Terkonfirmasi)' -Location "$confirmed ($ver)"
-        } else {
-            Write-Warn "ESP-IDF ditemukan, tetapi toolchains belum terinstal."
-            if (Ask-InstallOrSkip -Label "ESP-IDF Tools ($confirmed\install.bat all)") {
-                $installBat = Join-Path $confirmed 'install.bat'
-                & cmd.exe /d /s /c "call `"$installBat`" all"
-                if ($LASTEXITCODE -eq 0) {
-                    $verOut = & cmd.exe /d /s /c "call `"$exportBat`" >nul 2>&1 && idf.py --version" 2>&1
-                    if ($verOut -match 'ESP-IDF') {
-                        Write-Ok "Verifikasi ESP-IDF berhasil: $verOut"
-                        Add-Summary -Name 'ESP-IDF SDK' -Status 'TERINSTAL & OK' -Location $confirmed
-                    } else {
-                        Add-Summary -Name 'ESP-IDF SDK' -Status 'GAGAL VERIFIKASI' -Location $confirmed
-                    }
-                } else {
-                    Add-Summary -Name 'ESP-IDF SDK' -Status 'GAGAL' -Location $confirmed
-                }
-            } else {
-                Add-Summary -Name 'ESP-IDF SDK' -Status 'OK (Tools di-skip)' -Location $confirmed
-            }
-        }
+        Verify-EspIdfPath -IdfDir $confirmed
         return
     }
 
-    Write-Warn "ESP-IDF SDK tidak ditemukan di IDF_PATH maupun lokasi standar (C:\esp\esp-idf, C:\Espressif\frameworks)."
+    Write-Warn "ESP-IDF SDK tidak ditemukan di IDF_PATH maupun lokasi standar (C:\esp\*, %USERPROFILE%\esp\*, C:\Espressif\frameworks)."
     Write-Host "  Catatan: Aplikasi web & code generator berjalan tanpa ESP-IDF, tapi build/flash lokal memerlukannya." -ForegroundColor Gray
-    if (-not (Ask-InstallOrSkip -Label 'ESP-IDF SDK')) {
+
+    $action = Prompt-EspIdfAction
+    if ($action -eq 'skip') {
         Add-Summary -Name 'ESP-IDF SDK' -Status 'SKIP' -Location '-'
         return
+    }
+    if ($action -eq 'path') {
+        while ($true) {
+            $custom = Read-Host "  Masukkan lokasi folder ESP-IDF yang berisi export.bat (atau Enter untuk skip)"
+            if ([string]::IsNullOrWhiteSpace($custom)) {
+                Add-Summary -Name 'ESP-IDF SDK' -Status 'SKIP' -Location '-'
+                return
+            }
+            $custom = $custom.Trim().Trim('"')
+            if (Test-Path -LiteralPath (Join-Path $custom 'export.bat') -PathType Leaf) {
+                Write-Ok "Lokasi ESP-IDF custom valid: $custom"
+                Verify-EspIdfPath -IdfDir $custom
+                return
+            }
+            Write-Warn "File 'export.bat' tidak ditemukan di '$custom'. Pastikan path mengarah ke root folder esp-idf."
+        }
     }
 
     if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Get-Command python -ErrorAction SilentlyContinue)) {

@@ -381,6 +381,58 @@ read_idf_version() {
   echo "tidak diketahui"
 }
 
+verify_esp_idf_path() {
+  local idf_dir="$1"
+  local ver
+  ver="$(read_idf_version "$idf_dir")"
+  print_info "Memverifikasi ketersediaan toolchain Xtensa/RISC-V di '$idf_dir' ($ver) via export.sh..."
+  local tc_out
+  tc_out="$(bash -c 'source "$1" >/dev/null 2>&1 && {
+    command -v idf.py || true
+    command -v xtensa-esp32-elf-gcc || true
+    command -v xtensa-esp32s3-elf-gcc || true
+    command -v riscv32-esp-elf-gcc || true
+  }' _ "$idf_dir/export.sh" 2>/dev/null || true)"
+  if [[ -n "$tc_out" ]]; then
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && print_ok "  Toolchain: $line"
+    done <<< "$tc_out"
+    record_summary "ESP-IDF SDK" "OK (Terkonfirmasi)" "$idf_dir ($ver)"
+  else
+    print_warn "ESP-IDF ditemukan ($ver), tetapi toolchain belum diinstal di dalamnya."
+    if ask_install_or_skip "ESP-IDF Tools ($idf_dir/install.sh all)"; then
+      if "$idf_dir/install.sh" all; then
+        print_ok "Instalasi ESP-IDF tools selesai. Memverifikasi ulang..."
+        bash -c 'source "$1" >/dev/null 2>&1 && idf.py --version' _ "$idf_dir/export.sh" && \
+          record_summary "ESP-IDF SDK" "TERINSTAL & OK" "$idf_dir ($ver)" || \
+          record_summary "ESP-IDF SDK" "GAGAL VERIFIKASI" "$idf_dir"
+      else
+        record_summary "ESP-IDF SDK" "GAGAL" "$idf_dir"
+      fi
+    else
+      record_summary "ESP-IDF SDK" "OK (Tools di-skip)" "$idf_dir ($ver)"
+    fi
+  fi
+}
+
+ask_esp_idf_action() {
+  if [[ $CHECK_ONLY -eq 1 ]]; then
+    echo "  (--check-only aktif: instalasi dilewati)"
+    IDF_ACTION="skip"
+    return 0
+  fi
+  local reply=""
+  while true; do
+    read -r -p "  'ESP-IDF SDK' belum terdeteksi. Pilih aksi: [I]nstal baru / [P]ath custom / [S]kip: " reply </dev/tty || reply="S"
+    case "$reply" in
+      [Ii]|[Ii][Nn][Ss][Tt][Aa][Ll]|[Ii][Nn][Ss][Tt][Aa][Ll][Ll]) IDF_ACTION="install"; return 0 ;;
+      [Pp]|[Pp][Aa][Tt][Hh]|[Cc][Uu][Ss][Tt][Oo][Mm]|[Ll][Oo][Kk][Aa][Ss][Ii]) IDF_ACTION="path"; return 0 ;;
+      [Ss]|[Ss][Kk][Ii][Pp]|[Nn]) IDF_ACTION="skip"; return 0 ;;
+      *) echo "  Masukkan I (instal), P (input path yang sudah ada), atau S (skip)." ;;
+    esac
+  done
+}
+
 check_and_install_esp_idf() {
   echo ""
   echo -e "${C_BOLD}>> Memeriksa: ESP-IDF SDK & Embedded Toolchains${C_RESET}"
@@ -393,6 +445,14 @@ check_and_install_esp_idf() {
     "/opt/esp-idf"
     "/opt/esp/esp-idf"
   )
+  local d
+  for root in "$HOME/esp" "/opt/esp"; do
+    if [[ -d "$root" ]]; then
+      for d in "$root"/* "$root"/*/esp-idf; do
+        [[ -d "$d" ]] && search_paths+=("$d")
+      done
+    fi
+  done
 
   for p in "${search_paths[@]}"; do
     if [[ -n "$p" && -f "$p/export.sh" ]]; then
@@ -407,46 +467,39 @@ check_and_install_esp_idf() {
     confirm_detected_location "ESP-IDF SDK" "$candidate" "$ver" "idf"
     local rc=$?
     if [[ $rc -eq 0 ]]; then
-      local idf_dir="$CONFIRMED_PATH"
-      print_info "Memverifikasi ketersediaan toolchain Xtensa/RISC-V via export.sh..."
-      local tc_out
-      tc_out="$(bash -c 'source "$1" >/dev/null 2>&1 && {
-        command -v idf.py || true
-        command -v xtensa-esp32-elf-gcc || true
-        command -v xtensa-esp32s3-elf-gcc || true
-        command -v riscv32-esp-elf-gcc || true
-      }' _ "$idf_dir/export.sh" 2>/dev/null || true)"
-      if [[ -n "$tc_out" ]]; then
-        while IFS= read -r line; do
-          [[ -n "$line" ]] && print_ok "  Toolchain: $line"
-        done <<< "$tc_out"
-        record_summary "ESP-IDF SDK" "OK (Terkonfirmasi)" "$idf_dir ($ver)"
-      else
-        print_warn "ESP-IDF ditemukan, tetapi toolchain belum diinstal di dalamnya."
-        if ask_install_or_skip "ESP-IDF Tools ($idf_dir/install.sh all)"; then
-          if "$idf_dir/install.sh" all; then
-            print_ok "Instalasi ESP-IDF tools selesai. Memverifikasi ulang..."
-            bash -c 'source "$1" >/dev/null 2>&1 && idf.py --version' _ "$idf_dir/export.sh" && \
-              record_summary "ESP-IDF SDK" "TERINSTAL & OK" "$idf_dir" || \
-              record_summary "ESP-IDF SDK" "GAGAL VERIFIKASI" "$idf_dir"
-          else
-            record_summary "ESP-IDF SDK" "GAGAL" "$idf_dir"
-          fi
-        else
-          record_summary "ESP-IDF SDK" "OK (Tools di-skip)" "$idf_dir"
-        fi
-      fi
+      verify_esp_idf_path "$CONFIRMED_PATH"
     else
       record_summary "ESP-IDF SDK" "SKIP (Path ditolak)" "-"
     fi
     return 0
   fi
 
-  print_warn "ESP-IDF SDK tidak ditemukan di IDF_PATH maupun lokasi standar (~/esp/esp-idf, /opt/esp-idf)."
+  print_warn "ESP-IDF SDK tidak ditemukan di IDF_PATH maupun lokasi standar (~/esp/*, /opt/esp/*)."
   echo -e "  ${C_GRAY}Catatan: Aplikasi web & code generator berjalan tanpa ESP-IDF, tapi build/flash lokal memerlukannya.${C_RESET}"
-  if ! ask_install_or_skip "ESP-IDF SDK"; then
+
+  IDF_ACTION="skip"
+  ask_esp_idf_action
+  if [[ "$IDF_ACTION" == "skip" ]]; then
     record_summary "ESP-IDF SDK" "SKIP" "-"
     return 0
+  fi
+  if [[ "$IDF_ACTION" == "path" ]]; then
+    while true; do
+      local custom=""
+      read -r -p "  Masukkan lokasi folder ESP-IDF yang berisi export.sh (atau Enter untuk skip): " custom </dev/tty || custom=""
+      if [[ -z "$custom" ]]; then
+        record_summary "ESP-IDF SDK" "SKIP" "-"
+        return 0
+      fi
+      custom="${custom/#\~/$HOME}"
+      if [[ -f "$custom/export.sh" ]]; then
+        print_ok "Lokasi ESP-IDF custom valid: $custom"
+        verify_esp_idf_path "$custom"
+        return 0
+      else
+        print_warn "File 'export.sh' tidak ditemukan di '$custom'. Pastikan path mengarah ke root folder esp-idf."
+      fi
+    done
   fi
 
   if ! command -v git >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
