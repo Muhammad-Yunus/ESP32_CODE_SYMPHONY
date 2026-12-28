@@ -1,5 +1,5 @@
 # =============================================================================
-# ESP32 Code Symphony — Skrip Pengecekan & Instalasi Dependensi (Windows)
+# ESP32 Code Symphony - Skrip Pengecekan & Instalasi Dependensi (Windows)
 # =============================================================================
 # Penggunaan (PowerShell):
 #   powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
@@ -137,17 +137,17 @@ function Install-WithWinget {
         Write-Err "winget tidak tersedia di komputer ini. Instal manual atau aktifkan 'App Installer' dari Microsoft Store."
         return $false
     }
-    $args = @(
+    $wingetArgs = @(
         'install', '--id', $PackageId, '-e',
         '--source', 'winget',
         '--accept-package-agreements',
         '--accept-source-agreements'
     )
     if ($ExtraArgs.Count -gt 0) {
-        $args += $ExtraArgs
+        $wingetArgs += $ExtraArgs
     }
-    Write-Info "Menjalankan: winget $($args -join ' ')"
-    & winget @args
+    Write-Info "Menjalankan: winget $($wingetArgs -join ' ')"
+    & winget @wingetArgs
     $ok = ($LASTEXITCODE -eq 0)
     Refresh-SessionPath
     return $ok
@@ -538,7 +538,7 @@ function Check-EnvAndWorkspace {
 # =============================================================================
 # MAIN
 # =============================================================================
-Write-Header "ESP32 Code Symphony — Setup & Dependency Checker (Windows)"
+Write-Header "ESP32 Code Symphony - Setup & Dependency Checker (Windows)"
 Write-Host "Project Root : $ProjectRoot"
 Write-Host "winget       : $(if (Has-Winget) { 'Tersedia' } else { 'Tidak tersedia' })"
 Write-Host "Mode         : $(if ($CheckOnly) { 'CHECK ONLY' } else { 'INTERAKTIF' })"
