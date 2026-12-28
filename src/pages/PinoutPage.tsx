@@ -299,13 +299,13 @@ export function PinoutPage({
           Peripheral Config
         </div>
         <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter peripherals..."
-            className="nb-input w-full pl-8 py-1.5 text-xs"
+            className="nb-input w-full pl-9 pr-3 py-1.5 text-xs"
           />
         </div>
 

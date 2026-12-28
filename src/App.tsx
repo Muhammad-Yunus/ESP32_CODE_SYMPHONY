@@ -5,7 +5,8 @@ import { ModuleTabs, type StudioTab } from './components/ModuleTabs.tsx';
 import { BottomTerminal, type TerminalLine } from './components/BottomTerminal.tsx';
 import { CodePreviewModal } from './components/CodePreviewModal.tsx';
 import { ReverseSyncModal } from './components/ReverseSyncModal.tsx';
-import { NewProjectModal } from './components/NewProjectModal.tsx';
+import { NewProjectModal, type CreateProjectPayload, type NewProjectMode } from './components/NewProjectModal.tsx';
+import { ProjectsHomePage } from './pages/ProjectsHomePage.tsx';
 import { BoardSelectorPage } from './pages/BoardSelectorPage.tsx';
 import { PinoutConfigPage } from './pages/PinoutConfigPage.tsx';
 import { ClockTreePage } from './pages/ClockTreePage.tsx';
@@ -26,6 +27,7 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [state, setState] = useState<ProjectFullState | null>(null);
   const [artifacts, setArtifacts] = useState<GeneratedArtifact[]>([]);
+  const [viewMode, setViewMode] = useState<'home' | 'workspace'>('home');
   const [activeTab, setActiveTab] = useState<StudioTab>('pinout');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +42,7 @@ export default function App() {
   const [previewArtifact, setPreviewArtifact] = useState<GeneratedArtifact | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newProjectMode, setNewProjectMode] = useState<NewProjectMode>('empty');
 
   const lineIdRef = useRef(1);
 
@@ -100,6 +103,10 @@ export default function App() {
         if (artRes.workspaceWarning) {
           pushTerminalLine('stderr', `[ARTIFACTS WARNING] ${artRes.workspaceWarning}`);
         }
+      } else {
+        setState(null);
+        setArtifacts([]);
+        setViewMode('home');
       }
     } catch (err) {
       setError((err as Error).message);
@@ -235,37 +242,88 @@ export default function App() {
     }
   };
 
-  const handleCreateProject = async (name: string, target: ChipTarget, boardPreset: string) => {
-    const created = await api.createProject({ name, chipTarget: target, boardPreset });
-    setProjects((prev) => [created.project, ...prev]);
-    setState(created);
-    await refreshArtifacts(created.project.id, preserveUserCode);
-    setActiveTab('pinout');
-    showToast(`Created ${created.project.name} (${target.toUpperCase()})`);
+  const openNewProjectWizard = (mode: NewProjectMode) => {
+    setNewProjectMode(mode);
+    setNewProjectOpen(true);
   };
 
-  const handleDeleteProject = async () => {
-    if (!state) return;
-    if (projects.length <= 1) {
-      showToast('Keep at least one project in the workspace.', 'error');
-      return;
-    }
+  const handleOpenProjectFromHome = async (id: string) => {
+    setIsBusy(true);
     try {
-      const targetId = state.project.id;
+      await loadProject(id);
+      setActiveTab('pinout');
+      setViewMode('workspace');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleCreateProject = async (payload: CreateProjectPayload) => {
+    const created = await api.createProject({
+      name: payload.name,
+      chipTarget: payload.target,
+      boardPreset: payload.boardPreset,
+      presetId: payload.mode === 'preset' ? payload.presetId : 'empty',
+    });
+    let finalState = created;
+    let importWarnings: string[] = [];
+    if (payload.mode === 'import' && payload.importConfig) {
+      const imp = await api.importConfig(created.project.id, {
+        kind: payload.importConfig.kind,
+        content: payload.importConfig.content,
+      });
+      finalState = imp.state;
+      importWarnings = imp.summary.warnings || [];
+    }
+    setProjects((prev) => [finalState.project, ...prev]);
+    setState(finalState);
+    const envRes = await api.getEnv(finalState.project.id);
+    setEnv(envRes);
+    await refreshArtifacts(finalState.project.id, preserveUserCode);
+    setActiveTab('pinout');
+    setViewMode('workspace');
+    if (importWarnings.length > 0) {
+      setTerminalOpen(true);
+      importWarnings.forEach((w) => pushTerminalLine('system', `[IMPORT WARNING] ${w}`));
+      showToast(`Created ${finalState.project.name} with ${importWarnings.length} import warning(s)`, 'error');
+    } else {
+      const label =
+        payload.mode === 'import'
+          ? `Created & imported ${finalState.project.name}`
+          : payload.mode === 'preset'
+          ? `Created ${finalState.project.name} from preset`
+          : `Created empty project ${finalState.project.name}`;
+      showToast(`${label} (${payload.target.toUpperCase()})`);
+    }
+  };
+
+  const handleDeleteProjectById = async (targetId: string) => {
+    const targetName = projects.find((p) => p.id === targetId)?.name || 'project';
+    try {
       await api.deleteProject(targetId);
       const remaining = projects.filter((p) => p.id !== targetId);
       setProjects(remaining);
-      if (remaining.length > 0) {
-        await loadProject(remaining[0].id);
-      } else {
-        setState(null);
+      if (state?.project.id === targetId) {
+        if (remaining.length > 0) {
+          await loadProject(remaining[0].id);
+        } else {
+          setState(null);
+          setArtifacts([]);
+          setViewMode('home');
+        }
       }
-      showToast(`Deleted project ${state.project.name}`);
+      showToast(`Deleted project ${targetName}`);
     } catch (err) {
       const msg = (err as Error).message;
       pushTerminalLine('stderr', `[DELETE ERROR] ${msg}`);
       showToast(`Delete failed: ${msg}`, 'error');
     }
+  };
+
+  const handleDeleteProject = async () => {
+    if (!state) return;
+    await handleDeleteProjectById(state.project.id);
+    setViewMode('home');
   };
 
   const handleImport = async (body: { kind: 'sdkconfig' | 'partitions'; content?: string; fromWorkspace?: boolean }) => {
@@ -296,12 +354,12 @@ export default function App() {
     );
   }
 
-  if (error || !state || !activeChip) {
+  if (error || chips.length === 0) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="nb-card p-6 max-w-md space-y-3 bg-white">
           <div className="text-lg font-extrabold">Failed to initialize Studio</div>
-          <div className="text-xs font-mono text-red-700">{error || 'Missing project state'}</div>
+          <div className="text-xs font-mono text-red-700">{error || 'Missing chip profiles'}</div>
           <button type="button" onClick={bootstrap} className="nb-btn bg-[#FFD600] px-4 py-2 text-xs">
             Retry
           </button>
@@ -310,45 +368,52 @@ export default function App() {
     );
   }
 
+  const inWorkspace = viewMode === 'workspace' && Boolean(state) && Boolean(activeChip);
+
   return (
     <div className={`min-h-screen flex flex-col gap-3 p-3 md:p-4 max-w-[1680px] mx-auto ${terminalOpen ? 'pb-60' : 'pb-6'}`}>
       {/* Pure STM32CubeMX-Style Persistent Top Bar */}
       <TopBar
+        viewMode={inWorkspace ? 'workspace' : 'home'}
         chips={chips}
-        projects={projects}
-        activeProject={state.project}
-        locked={activeTab !== 'boards'}
+        activeProject={state?.project ?? null}
+        targetLocked={activeTab !== 'boards'}
         terminalOpen={terminalOpen}
-        isBusy={isBusy}
-        onSelectProject={(id) => {
-          if (activeTab === 'boards') loadProject(id);
-        }}
-        onNewProject={() => {
-          if (activeTab === 'boards') setNewProjectOpen(true);
-        }}
+        onGoHome={() => setViewMode('home')}
         onChangeChip={(chipTarget) => {
-          if (activeTab !== 'boards') return;
+          if (activeTab !== 'boards' || !state) return;
           handleStateUpdate(
             api.updateProject(state.project.id, { chipTarget }),
             `Switched target to ${chipTarget.toUpperCase()}`
           );
         }}
-        onOpenImport={() => setImportOpen(true)}
-        onDownloadZip={handleDownloadZip}
-        onGenerateCode={handleGenerateCode}
         onToggleTerminal={() => setTerminalOpen((o) => !o)}
       />
 
-      {/* 4 STM32CubeMX-Style Top-Level Menus */}
-      <ModuleTabs
-        activeTab={activeTab}
-        onSelect={setActiveTab}
-        warningCount={state.warnings.length}
-      />
+      {/* 4 STM32CubeMX-Style Top-Level Menus (only when a project is open) */}
+      {inWorkspace && state && (
+        <ModuleTabs
+          activeTab={activeTab}
+          onSelect={setActiveTab}
+          warningCount={state.warnings.length}
+        />
+      )}
 
       {/* Active Studio View */}
       <main className="flex-1">
-        {activeTab === 'boards' && (
+        {!inWorkspace && (
+          <ProjectsHomePage
+            projects={projects}
+            chips={chips}
+            activeProjectId={state?.project.id ?? null}
+            onOpenProject={handleOpenProjectFromHome}
+            onCreateEmpty={() => openNewProjectWizard('empty')}
+            onCreateImport={() => openNewProjectWizard('import')}
+            onDeleteProject={handleDeleteProjectById}
+          />
+        )}
+
+        {inWorkspace && state && activeTab === 'boards' && (
           <BoardSelectorPage
             chips={chips}
             state={state}
@@ -356,7 +421,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'pinout' && (
+        {inWorkspace && state && activeChip && activeTab === 'pinout' && (
           <PinoutConfigPage
             state={state}
             chip={activeChip}
@@ -433,7 +498,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'clock' && (
+        {inWorkspace && state && activeChip && activeTab === 'clock' && (
           <ClockTreePage
             state={state}
             chip={activeChip}
@@ -443,14 +508,14 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'project' && (
+        {inWorkspace && state && activeChip && activeTab === 'project' && (
           <ProjectManagerPage
             state={state}
             chip={activeChip}
             env={env}
             artifacts={artifacts}
             preserveUserCode={preserveUserCode}
-            canDelete={projects.length > 1}
+            canDelete={true}
             onTogglePreserve={setPreserveUserCode}
             onUpdateProject={async (patch) => {
               const { name: _lockedName, chipTarget: _lockedChip, boardPreset: _lockedBoard, ...safePatch } = patch;
@@ -491,21 +556,27 @@ export default function App() {
 
       {/* Subtle Real Workspace Footer Bar */}
       <footer className="nb-card-sm px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono bg-white">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span>Target: <strong>{activeChip.shortName}</strong></span>
-          <span>·</span>
-          <span>Board: <strong>{state.project.boardPreset}</strong></span>
-          <span>·</span>
-          <span>Flash: <strong>{state.project.flashSizeMb}MB</strong></span>
-          <span>·</span>
-          <span>DRAM Free (est.): <strong>{state.estimates.internalDramFreeKb} KB</strong></span>
-          {state.estimates.psramTotalMb > 0 && (
-            <>
-              <span>·</span>
-              <span>PSRAM: <strong>{state.estimates.psramTotalMb}MB {state.project.psramMode.toUpperCase()}</strong></span>
-            </>
-          )}
-        </div>
+        {state && activeChip ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>Target: <strong>{activeChip.shortName}</strong></span>
+            <span>·</span>
+            <span>Board: <strong>{state.project.boardPreset}</strong></span>
+            <span>·</span>
+            <span>Flash: <strong>{state.project.flashSizeMb}MB</strong></span>
+            <span>·</span>
+            <span>DRAM Free (est.): <strong>{state.estimates.internalDramFreeKb} KB</strong></span>
+            {state.estimates.psramTotalMb > 0 && (
+              <>
+                <span>·</span>
+                <span>PSRAM: <strong>{state.estimates.psramTotalMb}MB {state.project.psramMode.toUpperCase()}</strong></span>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="text-slate-600">
+            No project saved yet · Click <strong>Create New Project</strong> to get started
+          </div>
+        )}
         <div className="text-slate-600">
           {env?.detected
             ? `ESP-IDF ${env.idfVersion || ''} detected · Open generated project in VS Code to build/flash`
@@ -535,14 +606,17 @@ export default function App() {
 
       {/* Modals */}
       <CodePreviewModal artifact={previewArtifact} onClose={() => setPreviewArtifact(null)} />
-      <ReverseSyncModal
-        open={importOpen}
-        workspacePath={state.project.workspacePath}
-        onClose={() => setImportOpen(false)}
-        onImport={handleImport}
-      />
+      {state && (
+        <ReverseSyncModal
+          open={importOpen}
+          workspacePath={state.project.workspacePath}
+          onClose={() => setImportOpen(false)}
+          onImport={handleImport}
+        />
+      )}
       <NewProjectModal
         open={newProjectOpen}
+        initialMode={newProjectMode}
         chips={chips}
         onClose={() => setNewProjectOpen(false)}
         onCreate={handleCreateProject}

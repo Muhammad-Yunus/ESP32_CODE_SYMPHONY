@@ -815,6 +815,8 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
       .map((a) => `static adc_cali_handle_t s_cali_${a.unit.toLowerCase()}_ch${a.channel} = NULL;`),
   ];
 
+  const configuredGpioPins = pins.filter((p) => p.peripheral !== 'SYS' && p.ioMode !== 'analog');
+
   const boardInitC = `#include "board_init.h"
 #include "esp_log.h"
 ${usesDeepSleepGpioWake ? '#include "esp_idf_version.h"\n' : ''}${hasLedc ? '#include "driver/ledc.h"\n' : ''}#include "esp_sleep.h"
@@ -823,23 +825,24 @@ static const char *TAG = "BOARD_INIT";
 ${adcStaticHandles.length > 0 ? adcStaticHandles.join('\n') + '\n' : ''}
 esp_err_t studio_board_init(void) {
     ESP_LOGI(TAG, "Initializing ${project.boardPreset} (${profile.displayName})");
-    gpio_config_t io_conf = {0};
-
-${pins
-  .filter((p) => p.peripheral !== 'SYS' && p.ioMode !== 'analog')
-  .map((p) => {
-    const cap = profile.pins.find((cp) => cp.gpio === p.gpioNum);
-    const isInputOnly = Boolean(cap?.inputOnly);
-    const modeEnum = isInputOnly ? 'GPIO_MODE_INPUT' : gpioModeMap[p.ioMode] || 'GPIO_MODE_INPUT';
-    const pullUp =
-      !isInputOnly && (p.pullMode === 'pullup' || p.pullMode === 'pullup_pulldown')
-        ? 'GPIO_PULLUP_ENABLE'
-        : 'GPIO_PULLUP_DISABLE';
-    const pullDown =
-      !isInputOnly && (p.pullMode === 'pulldown' || p.pullMode === 'pullup_pulldown')
-        ? 'GPIO_PULLDOWN_ENABLE'
-        : 'GPIO_PULLDOWN_DISABLE';
-    return `    // GPIO${p.gpioNum} -> ${p.signal} (${p.peripheral})${isInputOnly ? ' [INPUT-ONLY: no internal pull/drive]' : ''}
+${
+  configuredGpioPins.length === 0
+    ? '    // No custom GPIO pins configured (plain core project)'
+    : `    gpio_config_t io_conf = {0};\n\n` +
+      configuredGpioPins
+        .map((p) => {
+          const cap = profile.pins.find((cp) => cp.gpio === p.gpioNum);
+          const isInputOnly = Boolean(cap?.inputOnly);
+          const modeEnum = isInputOnly ? 'GPIO_MODE_INPUT' : gpioModeMap[p.ioMode] || 'GPIO_MODE_INPUT';
+          const pullUp =
+            !isInputOnly && (p.pullMode === 'pullup' || p.pullMode === 'pullup_pulldown')
+              ? 'GPIO_PULLUP_ENABLE'
+              : 'GPIO_PULLUP_DISABLE';
+          const pullDown =
+            !isInputOnly && (p.pullMode === 'pulldown' || p.pullMode === 'pullup_pulldown')
+              ? 'GPIO_PULLDOWN_ENABLE'
+              : 'GPIO_PULLDOWN_DISABLE';
+          return `    // GPIO${p.gpioNum} -> ${p.signal} (${p.peripheral})${isInputOnly ? ' [INPUT-ONLY: no internal pull/drive]' : ''}
     io_conf.pin_bit_mask = (1ULL << GPIO_NUM_${p.gpioNum});
     io_conf.mode = ${modeEnum};
     io_conf.pull_up_en = ${pullUp};
@@ -850,8 +853,9 @@ ${pins
         ? ''
         : `\n    ESP_ERROR_CHECK(gpio_set_drive_capability(GPIO_NUM_${p.gpioNum}, GPIO_DRIVE_CAP_${p.driveStrength}));`
     }`;
-  })
-  .join('\n\n')}
+        })
+        .join('\n\n')
+}
 
     // Planned DMA Allocations (${profile.dma.type.toUpperCase()}): ${dmaChannels.length}/${profile.dma.totalChannels}
     // Note: ESP-IDF assigns DMA channels inside peripheral drivers (spi_bus_initialize, i2s_new_channel, etc.)

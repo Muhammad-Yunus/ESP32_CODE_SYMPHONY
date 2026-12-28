@@ -250,13 +250,23 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       name: z.string().min(1).max(64),
       chipTarget: z.string().refine(isValidChipTarget),
       boardPreset: z.string().optional(),
+      presetId: z
+        .enum(['empty', 'iot_sensor', 'wifi_ble', 'thread_zigbee', 'ethernet', 'board_demo'])
+        .optional()
+        .default('empty'),
     });
     const parsed = schemaBody.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.message });
       return;
     }
-    const id = seedDefaultProject(parsed.data.chipTarget, parsed.data.name, parsed.data.boardPreset);
+    const id = seedDefaultProject(
+      parsed.data.chipTarget,
+      parsed.data.name,
+      parsed.data.boardPreset,
+      undefined,
+      parsed.data.presetId
+    );
     res.status(201).json(loadFullProjectState(id));
   });
 

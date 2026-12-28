@@ -7,6 +7,7 @@ import type {
   ProjectRecord,
   WsServerMessage,
 } from '../../shared/types.ts';
+import type { ProjectPresetId } from '../../shared/projectPresets.ts';
 
 export type WsConnectionState = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
@@ -39,8 +40,12 @@ export const api = {
     jsonReq<IdfEnvStatus>(projectId ? `/api/env?projectId=${encodeURIComponent(projectId)}` : '/api/env'),
   getChips: () => jsonReq<ChipProfile[]>('/api/chips'),
   getProjects: () => jsonReq<ProjectRecord[]>('/api/projects'),
-  createProject: (body: { name: string; chipTarget: ChipTarget; boardPreset?: string }) =>
-    jsonReq<ProjectFullState>('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
+  createProject: (body: {
+    name: string;
+    chipTarget: ChipTarget;
+    boardPreset?: string;
+    presetId?: ProjectPresetId;
+  }) => jsonReq<ProjectFullState>('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
   getProject: (id: string) => jsonReq<ProjectFullState>(`/api/projects/${id}`),
   updateProject: (id: string, body: Partial<ProjectRecord>) =>
     jsonReq<ProjectFullState>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),

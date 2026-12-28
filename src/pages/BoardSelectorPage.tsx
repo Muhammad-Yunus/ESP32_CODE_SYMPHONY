@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   ChevronDown,
@@ -54,6 +54,19 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
   );
   const [search, setSearch] = useState('');
   const [applying, setApplying] = useState(false);
+
+  const prevProjectTargetRef = useRef(`${state.project.chipTarget}::${state.project.boardPreset}`);
+
+  // Keep featured Board Overview card synchronized when Target dropdown changes in TopBar
+  useEffect(() => {
+    const currentSig = `${state.project.chipTarget}::${state.project.boardPreset}`;
+    if (prevProjectTargetRef.current !== currentSig) {
+      prevProjectTargetRef.current = currentSig;
+      if (activeRow) {
+        setSelectedKey(`${activeRow.chip.id}::${activeRow.board.id}`);
+      }
+    }
+  }, [state.project.chipTarget, state.project.boardPreset, activeRow]);
 
   // Filter sections (collapsible like STM32CubeMX)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
@@ -116,6 +129,7 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
 
   const featured =
     filtered.find((r) => `${r.chip.id}::${r.board.id}` === selectedKey) ||
+    catalog.find((r) => `${r.chip.id}::${r.board.id}` === selectedKey) ||
     filtered[0] ||
     activeRow;
 
@@ -168,13 +182,13 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
         </div>
 
         <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Part number, module, chip..."
-            className="nb-input w-full pl-8 py-1.5 text-xs font-mono"
+            className="nb-input w-full pl-9 pr-3 py-1.5 text-xs font-mono"
           />
         </div>
 
