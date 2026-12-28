@@ -342,6 +342,7 @@ export interface GeneratedArtifact {
   description: string;
   content: string;
   preservedUserBlocks?: number;
+  orphanedUserBlocks?: string[];
 }
 
 export interface CompilerDiagnostic {

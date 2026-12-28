@@ -428,8 +428,8 @@ export function seedDefaultProject(
   // Managed Components
   const defaultComponents = profile.wireless.internalRadio
     ? [
-        { registryName: 'espressif/led_strip', versionConstraint: '^2.5.4' },
-        { registryName: 'espressif/cjson', versionConstraint: '^1.7.17' },
+        { registryName: 'espressif/led_strip', versionConstraint: '^3.0.0' },
+        { registryName: 'espressif/cjson', versionConstraint: '^1.7.19' },
       ]
     : [
         { registryName: 'espressif/esp_hosted', versionConstraint: '^1.2.0' },

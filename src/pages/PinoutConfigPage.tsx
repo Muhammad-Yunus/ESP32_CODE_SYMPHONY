@@ -133,8 +133,9 @@ const PERIPH_DRIVER_KEYS: Record<string, string[]> = {
 };
 
 const REGISTRY_CATALOG = [
-  { name: 'espressif/led_strip', version: '^2.5.4', desc: 'RMT/SPI addressable WS2812 LED driver' },
-  { name: 'espressif/cjson', version: '^1.7.17', desc: 'Lightweight JSON parser/encoder' },
+  { name: 'espressif/led_strip', version: '^3.0.0', desc: 'RMT/SPI addressable WS2812 LED driver' },
+  { name: 'espressif/cjson', version: '^1.7.19', desc: 'Lightweight JSON parser/encoder' },
+  { name: 'espressif/mqtt', version: '^1.2.0', desc: 'ESP-MQTT client (required via registry on ESP-IDF v6+)' },
   { name: 'espressif/esp_hosted', version: '^1.2.0', desc: 'External Wi-Fi/BT co-processor over SDIO/SPI (P4)' },
   { name: 'espressif/esp_wifi_remote', version: '^0.6.0', desc: 'Remote esp_wifi API shim for ESP32-P4' },
   { name: 'espressif/esp_matter', version: '^1.2.0', desc: 'Matter SDK over Wi-Fi 6 / Thread' },

@@ -38,8 +38,7 @@ export function computeEstimatesAndWarnings(input: {
   const nimbleOn = bleEnabled && getKconfig('CONFIG_BT_NIMBLE_ENABLED') === 'y';
   const threadEnabled = profile.wireless.ieee802154 && getKconfig('CONFIG_IEEE802154_ENABLED') === 'y';
   const espHostedEnabled =
-    !profile.wireless.internalRadio &&
-    (getKconfig('CONFIG_ESP_HOSTED_ENABLED') === 'y' || getKconfig('CONFIG_ESP_HOSTED_SDIO_SUPPORT') === 'y');
+    profile.wireless.espHostedSupported && getKconfig('CONFIG_ESP_HOSTED_ENABLED') === 'y';
 
   // Bluetooth stack conflict check
   if (bluedroidOn && nimbleOn) {

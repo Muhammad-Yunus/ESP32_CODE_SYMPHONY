@@ -182,7 +182,17 @@ export default function App() {
       const updated = await api.getProject(state.project.id);
       setState(updated);
       await refreshArtifacts(state.project.id, preserveUserCode);
-      showToast(`Generated ${res.writtenFiles.length} ESP-IDF files (${res.preservedBlocksCount} user block(s) kept)`);
+      const extra: string[] = [];
+      if (res.removedFiles?.length) extra.push(`${res.removedFiles.length} removed`);
+      if (res.backedUpFiles?.length) extra.push(`${res.backedUpFiles.length} backed up`);
+      if (res.skippedFiles?.length) extra.push(`${res.skippedFiles.length} skipped`);
+      const suffix = extra.length > 0 ? ` · ${extra.join(', ')}` : '';
+      showToast(
+        res.warnings?.length
+          ? `Generated ${res.writtenFiles.length} files with ${res.warnings.length} warning(s)${suffix}`
+          : `Generated ${res.writtenFiles.length} ESP-IDF files (${res.preservedBlocksCount} user block(s) kept)${suffix}`,
+        res.skippedFiles?.length ? 'error' : 'info'
+      );
     } catch (err) {
       const msg = (err as Error).message;
       pushTerminalLine('stderr', `[GENERATE ERROR] ${msg}`);

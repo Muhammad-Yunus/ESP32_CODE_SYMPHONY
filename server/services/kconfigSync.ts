@@ -97,6 +97,24 @@ export function importSdkconfigText(
   let flashSizeMb: number | undefined;
   let psramMode: string | undefined;
 
+  const normalizeImportedKey = (rawKey: string): { key: string; warning?: string } => {
+    if (rawKey === 'CONFIG_ESP_NOW_SUPPORT') {
+      return { key: 'CONFIG_ESP_WIFI_ESPNOW', warning: `Mapped legacy ${rawKey} -> CONFIG_ESP_WIFI_ESPNOW` };
+    }
+    if (rawKey === 'CONFIG_ESP_WIFI_WPA3_SAE') {
+      return { key: 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE', warning: `Normalized ${rawKey} -> CONFIG_ESP_WIFI_ENABLE_WPA3_SAE` };
+    }
+    if (rawKey === 'CONFIG_PM_PROFILING_ENABLE') {
+      return { key: 'CONFIG_PM_PROFILING', warning: `Normalized ${rawKey} -> CONFIG_PM_PROFILING` };
+    }
+    return { key: rawKey };
+  };
+
+  let xtalMhz: number | undefined;
+  let flashFreqMhz: number | undefined;
+  let flashMode: 'dio' | 'qio' | 'dout' | 'qout' | undefined;
+  let rtcSlowSrc: string | undefined;
+
   lines.forEach((rawLine, idx) => {
     const lineNum = idx + 1;
     const line = rawLine.trim();
@@ -105,16 +123,16 @@ export function importSdkconfigText(
     // Commented unset key: # CONFIG_FOO is not set
     const unsetMatch = line.match(/^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/);
     if (unsetMatch) {
-      const normalizedKey =
-        unsetMatch[1] === 'CONFIG_ESP_NOW_SUPPORT' ? 'CONFIG_ESP_WIFI_ESPNOW' : unsetMatch[1];
+      const { key: normalizedKey, warning } = normalizeImportedKey(unsetMatch[1]);
       if (normalizedKey in KCONFIG_CHOICE_TO_PARENT) {
         // Ignore unselected choice siblings so only the active `=y` choice populates the parent dropdown.
         deleteKconfig(projectId, normalizedKey);
         return;
       }
-      if (normalizedKey !== unsetMatch[1]) {
-        warnings.push(`Line ${lineNum}: Mapped legacy ${unsetMatch[1]} -> ${normalizedKey}`);
+      if (normalizedKey === 'CONFIG_SPIRAM') {
+        psramMode = 'none';
       }
+      if (warning) warnings.push(`Line ${lineNum}: ${warning}`);
       upsertKconfig(projectId, normalizedKey, 'n');
       importedKeys++;
       return;
@@ -135,10 +153,8 @@ export function importSdkconfigText(
       warnings.push(`Line ${lineNum}: Invalid Kconfig symbol "${rawKey}"`);
       return;
     }
-    const key = rawKey === 'CONFIG_ESP_NOW_SUPPORT' ? 'CONFIG_ESP_WIFI_ESPNOW' : rawKey;
-    if (key !== rawKey) {
-      warnings.push(`Line ${lineNum}: Mapped legacy ${rawKey} -> ${key}`);
-    }
+    const { key, warning } = normalizeImportedKey(rawKey);
+    if (warning) warnings.push(`Line ${lineNum}: ${warning}`);
 
     if (key === 'CONFIG_IDF_TARGET') {
       const targetStr = val.replace(/^"|"$/g, '').toLowerCase();
@@ -147,6 +163,11 @@ export function importSdkconfigText(
       } else {
         warnings.push(`Line ${lineNum}: Unsupported CONFIG_IDF_TARGET "${targetStr}"`);
       }
+      return;
+    }
+    if (key === 'CONFIG_XTAL_FREQ') {
+      const mhz = parseInt(val, 10);
+      if (!Number.isNaN(mhz) && mhz > 0) xtalMhz = mhz;
       return;
     }
     if (key === 'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ') {
@@ -167,6 +188,25 @@ export function importSdkconfigText(
       }
       return;
     }
+    const flashFreqMatch = key.match(/^CONFIG_ESPTOOLPY_FLASHFREQ_(\d+)M$/);
+    if (flashFreqMatch && val === 'y') {
+      flashFreqMhz = parseInt(flashFreqMatch[1], 10);
+      return;
+    }
+    const flashModeMatch = key.match(/^CONFIG_ESPTOOLPY_FLASHMODE_(DIO|QIO|DOUT|QOUT)$/);
+    if (flashModeMatch && val === 'y') {
+      flashMode = flashModeMatch[1].toLowerCase() as 'dio' | 'qio' | 'dout' | 'qout';
+      return;
+    }
+    if (key === 'CONFIG_RTC_CLK_SRC_EXT_CRYS' && val === 'y') {
+      rtcSlowSrc = 'XTAL_32K';
+      return;
+    }
+    if (key === 'CONFIG_RTC_CLK_SRC_INT_RC' && val === 'y') {
+      rtcSlowSrc = 'RC_SLOW_136K';
+      return;
+    }
+    if (key === 'CONFIG_SPIRAM' && val === 'n') psramMode = 'none';
     if (key === 'CONFIG_SPIRAM_MODE_OCT' && val === 'y') psramMode = 'octal';
     if (key === 'CONFIG_SPIRAM_MODE_QUAD' && val === 'y') psramMode = 'quad';
     if (key === 'CONFIG_SPIRAM_MODE_HEX' && val === 'y') psramMode = 'hex';
@@ -200,8 +240,14 @@ export function importSdkconfigText(
     if (psramMode) updates.psramMode = psramMode;
     db.update(schema.projects).set(updates).where(eq(schema.projects.id, projectId)).run();
   }
-  if (cpuFreqMhz) {
-    db.update(schema.clockConfigs).set({ cpuFreqMhz }).where(eq(schema.clockConfigs.projectId, projectId)).run();
+  if (cpuFreqMhz || xtalMhz || flashFreqMhz || flashMode || rtcSlowSrc) {
+    const clockUpdates: Record<string, unknown> = {};
+    if (cpuFreqMhz) clockUpdates.cpuFreqMhz = cpuFreqMhz;
+    if (xtalMhz) clockUpdates.xtalMhz = xtalMhz;
+    if (flashFreqMhz) clockUpdates.flashFreqMhz = flashFreqMhz;
+    if (flashMode) clockUpdates.flashMode = flashMode;
+    if (rtcSlowSrc) clockUpdates.rtcSlowSrc = rtcSlowSrc;
+    db.update(schema.clockConfigs).set(clockUpdates).where(eq(schema.clockConfigs.projectId, projectId)).run();
   }
 
   logger.info('kconfigSync', 'Imported sdkconfig', {

@@ -174,7 +174,19 @@ export const api = {
       `/api/projects/${projectId}/artifacts?preserve=${preserve}`
     ),
   syncWorkspace: (projectId: string, preserveUserCode = true) =>
-    jsonReq<{ ok: boolean; workspacePath: string; writtenFiles: string[]; preservedBlocksCount: number }>(
+    jsonReq<{
+      ok: boolean;
+      workspacePath: string;
+      writtenFiles: string[];
+      removedFiles?: string[];
+      backedUpFiles?: string[];
+      skippedFiles?: string[];
+      orphanedUserBlocks?: string[];
+      preservedBlocksCount: number;
+      staleSdkconfig?: boolean;
+      backupDir?: string;
+      warnings?: string[];
+    }>(
       `/api/projects/${projectId}/sync`,
       { method: 'POST', body: JSON.stringify({ preserveUserCode }) }
     ),

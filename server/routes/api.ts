@@ -13,7 +13,11 @@ import {
 import * as schema from '../db/schema.ts';
 import { getAllChipProfiles, getChipProfile, isValidChipTarget } from '../chipProfiles/index.ts';
 import { computeEstimatesAndWarnings } from '../services/resourceEstimator.ts';
-import { generateArtifacts, writeArtifactsToWorkspace } from '../services/codegen.ts';
+import {
+  generateArtifacts,
+  loadExistingProjectFiles,
+  writeArtifactsToWorkspace,
+} from '../services/codegen.ts';
 import { buildZipArchive } from '../services/zipBuilder.ts';
 import { importPartitionsCsv, importSdkconfigText } from '../services/kconfigSync.ts';
 import {
@@ -911,19 +915,18 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       return;
     }
     const preserve = req.query.preserve !== 'false';
-    let existingMainC: string | undefined;
+    let existingFiles: Record<string, string> = {};
     let workspaceWarning: string | undefined;
     try {
       const safeDir = resolveSafeWorkspacePath(state.project.workspacePath);
-      const mainPath = path.join(safeDir, 'main', 'main.c');
-      if (preserve && fs.existsSync(mainPath)) {
-        existingMainC = fs.readFileSync(mainPath, 'utf-8');
+      if (preserve) {
+        existingFiles = loadExistingProjectFiles(safeDir);
       }
     } catch (err) {
-      workspaceWarning = `Could not inspect existing workspace main.c: ${(err as Error).message}`;
+      workspaceWarning = `Could not inspect existing workspace files: ${(err as Error).message}`;
       logger.warn('artifacts', workspaceWarning, { projectId: state.project.id });
     }
-    const artifacts = generateArtifacts(state, existingMainC, preserve);
+    const artifacts = generateArtifacts(state, existingFiles, preserve);
     res.json({
       artifacts,
       workspacePath: state.project.workspacePath,
@@ -946,16 +949,23 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       fs.mkdirSync(safeDir, { recursive: true });
       const result = writeArtifactsToWorkspace(safeDir, state, preserveUserCode);
       const durationMs = Date.now() - startTime;
-      const summaryMsg = `Wrote ${result.writtenFiles.length} ESP-IDF project files to ${safeDir} (${result.preservedBlocksCount} USER CODE block(s) preserved)`;
+      const summaryParts = [
+        `Wrote ${result.writtenFiles.length} ESP-IDF files to ${safeDir}`,
+        `${result.preservedBlocksCount} USER CODE block(s) preserved`,
+      ];
+      if (result.removedFiles.length > 0) summaryParts.push(`${result.removedFiles.length} obsolete removed`);
+      if (result.backedUpFiles.length > 0) summaryParts.push(`${result.backedUpFiles.length} backed up`);
+      if (result.skippedFiles.length > 0) summaryParts.push(`${result.skippedFiles.length} skipped`);
+      const summaryMsg = summaryParts.join(' · ');
 
       db.insert(schema.buildLogs)
         .values({
           id: uid(),
           projectId,
           command: 'generate-code',
-          status: 'success',
+          status: result.warnings.length > 0 ? 'warning' : 'success',
           durationMs,
-          errorCount: 0,
+          errorCount: result.skippedFiles.length,
           outputSnippet: summaryMsg,
           createdAt: new Date().toISOString(),
         })
@@ -968,12 +978,28 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         text: `[GENERATE OK] ${summaryMsg}`,
         timestamp: new Date().toISOString(),
       });
+      for (const w of result.warnings) {
+        broadcast({
+          type: 'log',
+          command: 'generate-code',
+          stream: 'stderr',
+          text: `[GENERATE WARNING] ${w}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
 
       res.json({
         ok: true,
         workspacePath: safeDir,
         writtenFiles: result.writtenFiles,
+        removedFiles: result.removedFiles,
+        backedUpFiles: result.backedUpFiles,
+        skippedFiles: result.skippedFiles,
+        orphanedUserBlocks: result.orphanedUserBlocks,
         preservedBlocksCount: result.preservedBlocksCount,
+        staleSdkconfig: result.staleSdkconfig,
+        ...(result.backupDir ? { backupDir: result.backupDir } : {}),
+        warnings: result.warnings,
       });
     } catch (err) {
       const msg = (err as Error).message;
@@ -1010,21 +1036,20 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       return;
     }
     const preserve = req.query.preserve !== 'false';
-    let existingMainC: string | undefined;
+    let existingFiles: Record<string, string> = {};
     try {
       const safeDir = resolveSafeWorkspacePath(state.project.workspacePath);
-      const mainPath = path.join(safeDir, 'main', 'main.c');
-      if (preserve && fs.existsSync(mainPath)) {
-        existingMainC = fs.readFileSync(mainPath, 'utf-8');
+      if (preserve) {
+        existingFiles = loadExistingProjectFiles(safeDir);
       }
     } catch (err) {
-      logger.warn('download', 'Could not inspect workspace main.c during zip export', {
+      logger.warn('download', 'Could not inspect workspace files during zip export', {
         projectId,
         error: (err as Error).message,
       });
     }
 
-    const artifacts = generateArtifacts(state, existingMainC, preserve);
+    const artifacts = generateArtifacts(state, existingFiles, preserve);
     const safeName = state.project.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'esp32_project';
     const zipBuffer = buildZipArchive(
       artifacts.map((art) => ({

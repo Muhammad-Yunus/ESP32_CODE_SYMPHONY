@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getChipProfile } from '../chipProfiles/index.ts';
@@ -7,21 +8,121 @@ import type {
   ProjectFullState,
 } from '../../shared/types.ts';
 
-const USER_BLOCK_REGEX = /\/\* USER CODE BEGIN ([^\n*]+) \*\/([\s\S]*?)\/\* USER CODE END \1 \*\//g;
+type MarkerStyle = 'c' | 'hash';
 
-function extractUserCodeBlocks(existingContent: string): Map<string, string> {
+const MANIFEST_FILENAME = '.symphony-manifest.json';
+const BACKUP_DIRNAME = '.symphony-backup';
+
+const C_BEGIN_RE = /\/\*\s*USER CODE BEGIN\s+([A-Za-z0-9_.-]+)\s*\*\//g;
+const C_END_RE = /\/\*\s*USER CODE END\s+([A-Za-z0-9_.-]+)\s*\*\//g;
+const C_BLOCK_RE = /\/\*\s*USER CODE BEGIN\s+([A-Za-z0-9_.-]+)\s*\*\/([\s\S]*?)\/\*\s*USER CODE END\s+\1\s*\*\//g;
+
+const HASH_BEGIN_RE = /^[ \t]*#[ \t]*USER CODE BEGIN[ \t]+([A-Za-z0-9_.-]+)[ \t]*$/gm;
+const HASH_END_RE = /^[ \t]*#[ \t]*USER CODE END[ \t]+([A-Za-z0-9_.-]+)[ \t]*$/gm;
+const HASH_BLOCK_RE = /^[ \t]*#[ \t]*USER CODE BEGIN[ \t]+([A-Za-z0-9_.-]+)[ \t]*\n([\s\S]*?)^[ \t]*#[ \t]*USER CODE END[ \t]+\1[ \t]*$/gm;
+
+const FILE_MARKER_STYLES: Record<string, MarkerStyle> = {
+  'main/main.c': 'c',
+  'main/board_init.h': 'c',
+  'main/board_init.c': 'c',
+  'main/rtos_config.c': 'c',
+  'CMakeLists.txt': 'hash',
+  'main/CMakeLists.txt': 'hash',
+};
+
+function normalizeEol(content: string): string {
+  return content.replace(/\r\n/g, '\n');
+}
+
+function sha256Hex(content: string | Buffer): string {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+function formatBackupTimestamp(): string {
+  // Colon-free ISO timestamp safe for both Linux and Windows filesystems
+  return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
+function extractUserCodeBlocks(existingContent: string, style: MarkerStyle = 'c'): Map<string, string> {
   const blocks = new Map<string, string>();
+  const normalized = normalizeEol(existingContent);
+  const re = new RegExp((style === 'c' ? C_BLOCK_RE : HASH_BLOCK_RE).source, style === 'c' ? 'g' : 'gm');
   let match: RegExpExecArray | null;
-  const re = new RegExp(USER_BLOCK_REGEX.source, 'g');
-  while ((match = re.exec(existingContent)) !== null) {
-    blocks.set(match[1].trim(), match[2]);
+  while ((match = re.exec(normalized)) !== null) {
+    const tag = match[1].trim();
+    const body = style === 'hash' ? `\n${match[2]}` : match[2];
+    blocks.set(tag, body);
   }
   return blocks;
 }
 
-function wrapUserBlock(tag: string, defaultBody: string, preserved: Map<string, string>): string {
+export function findUnclosedUserBlocks(content: string, style: MarkerStyle): string[] {
+  const normalized = normalizeEol(content);
+  const beginRe = new RegExp((style === 'c' ? C_BEGIN_RE : HASH_BEGIN_RE).source, style === 'c' ? 'g' : 'gm');
+  const endRe = new RegExp((style === 'c' ? C_END_RE : HASH_END_RE).source, style === 'c' ? 'g' : 'gm');
+  const events: Array<{ pos: number; kind: 'begin' | 'end'; tag: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = beginRe.exec(normalized)) !== null) {
+    events.push({ pos: m.index, kind: 'begin', tag: m[1].trim() });
+  }
+  while ((m = endRe.exec(normalized)) !== null) {
+    events.push({ pos: m.index, kind: 'end', tag: m[1].trim() });
+  }
+  events.sort((a, b) => a.pos - b.pos);
+  const stack: string[] = [];
+  const problems: string[] = [];
+  for (const ev of events) {
+    if (ev.kind === 'begin') {
+      if (stack.length > 0) {
+        problems.push(`Nested USER CODE BEGIN ${ev.tag} inside ${stack[stack.length - 1]}`);
+      }
+      stack.push(ev.tag);
+    } else {
+      const top = stack.pop();
+      if (!top) {
+        problems.push(`Unmatched USER CODE END ${ev.tag}`);
+      } else if (top !== ev.tag) {
+        problems.push(`Mismatched USER CODE markers: BEGIN ${top} closed by END ${ev.tag}`);
+      }
+    }
+  }
+  for (const openTag of stack) {
+    problems.push(`Unclosed USER CODE BEGIN ${openTag}`);
+  }
+  return problems;
+}
+
+function wrapUserBlock(
+  tag: string,
+  defaultBody: string,
+  preserved: Map<string, string>,
+  seenTags?: Set<string>
+): string {
+  seenTags?.add(tag);
   const body = preserved.has(tag) ? preserved.get(tag)! : `\n${defaultBody}\n`;
   return `/* USER CODE BEGIN ${tag} */${body}/* USER CODE END ${tag} */`;
+}
+
+function wrapHashUserBlock(
+  tag: string,
+  defaultBody: string,
+  preserved: Map<string, string>,
+  seenTags?: Set<string>
+): string {
+  seenTags?.add(tag);
+  const raw = preserved.has(tag) ? preserved.get(tag)! : defaultBody ? `\n${defaultBody}\n` : '\n';
+  const normalized = raw.startsWith('\n') ? raw : `\n${raw}`;
+  const withTrailing = normalized.endsWith('\n') ? normalized : `${normalized}\n`;
+  return `# USER CODE BEGIN ${tag}${withTrailing}# USER CODE END ${tag}`;
+}
+
+function isDefaultStubTaskBody(body: string): boolean {
+  const collapsed = body.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return true;
+  // Exact unmodified template emitted by ESP32 Code Symphony
+  return /^ESP_LOGI\(TAG, "[A-Za-z0-9_-]+ running on core %d", xPortGetCoreID\(\)\); while \(1\) \{ vTaskDelay\(pdMS_TO_TICKS\(1000\)\); \}$/.test(
+    collapsed
+  );
 }
 
 function formatSizeCsv(bytes: number): string {
@@ -54,7 +155,7 @@ function sanitizeCIdent(raw: string): string {
 
 export function generateArtifacts(
   state: ProjectFullState,
-  existingMainC?: string,
+  existingFilesOrMainC?: string | Record<string, string>,
   preserveUserCode = true
 ): GeneratedArtifact[] {
   const {
@@ -74,143 +175,384 @@ export function generateArtifacts(
   } = state;
   const profile = getChipProfile(project.chipTarget);
 
-  const preservedBlocks =
-    preserveUserCode && existingMainC ? extractUserCodeBlocks(existingMainC) : new Map<string, string>();
+  const existingFiles: Record<string, string> =
+    typeof existingFilesOrMainC === 'string'
+      ? { 'main/main.c': existingFilesOrMainC }
+      : existingFilesOrMainC || {};
 
-  const getKc = (key: string) => kconfigOverrides.find((k) => k.key === key)?.value;
+  const getPreserved = (relPath: string): Map<string, string> => {
+    if (!preserveUserCode) return new Map<string, string>();
+    const content = existingFiles[relPath];
+    if (!content) return new Map<string, string>();
+    const style = FILE_MARKER_STYLES[relPath] || 'c';
+    return extractUserCodeBlocks(content, style);
+  };
 
-  // Determine real ESP-IDF component dependencies for main/CMakeLists.txt
-  const reqSet = new Set<string>(['nvs_flash', 'driver']);
-  if (adcConfigs.length > 0) reqSet.add('esp_adc');
-  if (getKc('CONFIG_PM_ENABLE') === 'y') reqSet.add('esp_pm');
-  if (profile.wireless.internalRadio && getKc('CONFIG_ESP_WIFI_ENABLED') === 'y') {
-    reqSet.add('esp_wifi');
-    reqSet.add('esp_event');
-    reqSet.add('esp_netif');
-  }
-  if (profile.wireless.internalRadio && getKc('CONFIG_BT_ENABLED') === 'y') {
-    reqSet.add('bt');
-  }
-  if (profile.wireless.ieee802154 && getKc('CONFIG_OPENTHREAD_ENABLED') === 'y') {
-    reqSet.add('openthread');
-  }
-  if (getKc('CONFIG_MQTT_PROTOCOL_311') === 'y' || getKc('CONFIG_MQTT_PROTOCOL_5') === 'y') {
-    reqSet.add('mqtt');
-  }
-  if (getKc('CONFIG_HTTPD_WS_SUPPORT') === 'y') {
-    reqSet.add('esp_http_server');
-  }
+  const preservedBlocks = getPreserved('main/main.c');
+  const preservedBoardH = getPreserved('main/board_init.h');
+  const preservedBoardC = getPreserved('main/board_init.c');
+  const preservedRtosC = getPreserved('main/rtos_config.c');
+  const preservedRootCmake = getPreserved('CMakeLists.txt');
+  const preservedMainCmake = getPreserved('main/CMakeLists.txt');
 
-  // 1. Root CMakeLists.txt
-  const rootCmake = `cmake_minimum_required(VERSION 3.16)
+  // Normalize legacy/renamed Kconfig symbols to real ESP-IDF v5.x names
+  const normalizeKcKey = (rawKey: string): { key: string; note?: string } => {
+    if (rawKey === 'CONFIG_ESP_WIFI_WPA3_SAE') {
+      return {
+        key: 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE',
+        note: '# Normalized CONFIG_ESP_WIFI_WPA3_SAE -> CONFIG_ESP_WIFI_ENABLE_WPA3_SAE (ESP-IDF v5)',
+      };
+    }
+    if (rawKey === 'CONFIG_PM_PROFILING_ENABLE') {
+      return {
+        key: 'CONFIG_PM_PROFILING',
+        note: '# Normalized CONFIG_PM_PROFILING_ENABLE -> CONFIG_PM_PROFILING (ESP-IDF v5)',
+      };
+    }
+    return { key: rawKey };
+  };
 
-# Generated by ESP32 Code Symphony — Target: ${profile.displayName}
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(${sanitizeCIdent(project.name)})
-`;
-
-  // 2. main/CMakeLists.txt (explicit REQUIRES for ESP-IDF v5.x component isolation)
-  const mainCmake = `idf_component_register(
-    SRCS "main.c" "board_init.c" "rtos_config.c"
-    INCLUDE_DIRS "."
-    REQUIRES ${Array.from(reqSet).join(' ')}
-)
-`;
-
-  // 3. sdkconfig.defaults — verified ESP-IDF v5.x Kconfig symbols only
+  // 1. Build sdkconfig.defaults map FIRST (Single Source of Truth for CMakeLists.txt, idf_component.yml, and C code)
   const sdkMap = new Map<string, string>();
-  const orderedLines: string[] = [
-    `# Generated by ESP32 Code Symphony`,
-    `# Target: ${profile.displayName} (${project.boardPreset})`,
-    `# Minimum recommended ESP-IDF: ${profile.recommendedIdfMinVersion}`,
-    `CONFIG_IDF_TARGET="${project.chipTarget}"`,
-  ];
+  const kconfigNotes: string[] = [];
+  const noteSet = new Set<string>();
+  const addNote = (n: string) => {
+    if (!noteSet.has(n)) {
+      noteSet.add(n);
+      kconfigNotes.push(n);
+    }
+  };
+
+  // Apply user Kconfig overrides first so hardware-locked UI settings cannot be contradicted by stale overrides
+  let requestedEspNow = false;
+  for (const ov of kconfigOverrides) {
+    if (ov.key === 'CONFIG_ESP_NOW_SUPPORT' || ov.key === 'CONFIG_ESP_WIFI_ESPNOW') {
+      if (ov.value === 'y') requestedEspNow = true;
+      continue;
+    }
+    const { key, note } = normalizeKcKey(ov.key);
+    if (note) addNote(note);
+    sdkMap.set(key, ov.value);
+  }
+
+  // Authoritative hardware-locked keys from Project, Clock Tree & Chip Profile (always win over stale overrides)
+  const setLocked = (key: string, val: string) => {
+    const prev = sdkMap.get(key);
+    if (prev !== undefined && prev !== val) {
+      addNote(`# Hardware/UI setting enforced: ${key}=${val} (overrode stale ${prev})`);
+    }
+    sdkMap.set(key, val);
+  };
+  const clearPrefixed = (prefixes: string[], exclude: Set<string> = new Set()) => {
+    for (const k of Array.from(sdkMap.keys())) {
+      if (!exclude.has(k) && prefixes.some((p) => k.startsWith(p))) {
+        sdkMap.delete(k);
+      }
+    }
+  };
+
+  // Remove any stale XTAL / CPU / Flash / RTC / PSRAM choice keys before setting the active one
+  clearPrefixed(
+    [
+      'CONFIG_XTAL_FREQ_',
+      'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_',
+      'CONFIG_ESPTOOLPY_FLASHSIZE_',
+      'CONFIG_ESPTOOLPY_FLASHFREQ_',
+      'CONFIG_ESPTOOLPY_FLASHMODE_',
+      'CONFIG_RTC_CLK_SRC_',
+      'CONFIG_SPIRAM_MODE_',
+      'CONFIG_SPIRAM_SPEED_',
+    ],
+    new Set(['CONFIG_ESPTOOLPY_FLASHSIZE'])
+  );
 
   // Crystal frequency (critical for ESP32-C5 48MHz and Classic ESP32 26MHz/40MHz)
-  sdkMap.set(`CONFIG_XTAL_FREQ_${clockConfig.xtalMhz}`, 'y');
-  sdkMap.set('CONFIG_XTAL_FREQ', String(clockConfig.xtalMhz));
+  setLocked(`CONFIG_XTAL_FREQ_${clockConfig.xtalMhz}`, 'y');
+  setLocked('CONFIG_XTAL_FREQ', String(clockConfig.xtalMhz));
 
   // CPU frequency
-  sdkMap.set(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_${clockConfig.cpuFreqMhz}`, 'y');
-  sdkMap.set('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ', String(clockConfig.cpuFreqMhz));
+  setLocked(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_${clockConfig.cpuFreqMhz}`, 'y');
+  setLocked('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ', String(clockConfig.cpuFreqMhz));
   if (project.chipTarget === 'esp32p4' && clockConfig.cpuFreqMhz >= 400) {
-    sdkMap.set('CONFIG_IDF_EXPERIMENTAL_FEATURES', 'y');
+    setLocked('CONFIG_IDF_EXPERIMENTAL_FEATURES', 'y');
   }
 
   // Flash config
   const safeFlashFreq = profile.flashFreqOptionsMhz.includes(clockConfig.flashFreqMhz)
     ? clockConfig.flashFreqMhz
     : 80;
-  sdkMap.set(`CONFIG_ESPTOOLPY_FLASHSIZE_${project.flashSizeMb}MB`, 'y');
-  sdkMap.set('CONFIG_ESPTOOLPY_FLASHSIZE', `"${project.flashSizeMb}MB"`);
-  sdkMap.set(`CONFIG_ESPTOOLPY_FLASHFREQ_${safeFlashFreq}M`, 'y');
-  sdkMap.set(`CONFIG_ESPTOOLPY_FLASHMODE_${clockConfig.flashMode.toUpperCase()}`, 'y');
+  setLocked(`CONFIG_ESPTOOLPY_FLASHSIZE_${project.flashSizeMb}MB`, 'y');
+  setLocked('CONFIG_ESPTOOLPY_FLASHSIZE', `"${project.flashSizeMb}MB"`);
+  setLocked(`CONFIG_ESPTOOLPY_FLASHFREQ_${safeFlashFreq}M`, 'y');
+  setLocked(`CONFIG_ESPTOOLPY_FLASHMODE_${clockConfig.flashMode.toUpperCase()}`, 'y');
 
   // Partition table
-  sdkMap.set('CONFIG_PARTITION_TABLE_CUSTOM', 'y');
-  sdkMap.set('CONFIG_PARTITION_TABLE_CUSTOM_FILENAME', '"partitions.csv"');
-  sdkMap.set('CONFIG_PARTITION_TABLE_FILENAME', '"partitions.csv"');
+  setLocked('CONFIG_PARTITION_TABLE_CUSTOM', 'y');
+  setLocked('CONFIG_PARTITION_TABLE_CUSTOM_FILENAME', '"partitions.csv"');
+  setLocked('CONFIG_PARTITION_TABLE_FILENAME', '"partitions.csv"');
 
-  // RTC slow clock source
+  // RTC slow clock source (mutually exclusive)
   if (clockConfig.rtcSlowSrc === 'XTAL_32K') {
-    sdkMap.set('CONFIG_RTC_CLK_SRC_EXT_CRYS', 'y');
+    setLocked('CONFIG_RTC_CLK_SRC_EXT_CRYS', 'y');
+    sdkMap.set('CONFIG_RTC_CLK_SRC_INT_RC', 'n');
   } else {
-    sdkMap.set('CONFIG_RTC_CLK_SRC_INT_RC', 'y');
+    setLocked('CONFIG_RTC_CLK_SRC_INT_RC', 'y');
+    sdkMap.set('CONFIG_RTC_CLK_SRC_EXT_CRYS', 'n');
   }
 
-  // FreeRTOS SMP vs Unicore
-  sdkMap.set('CONFIG_FREERTOS_UNICORE', profile.cores === 1 ? 'y' : 'n');
+  // FreeRTOS SMP vs Unicore & static allocation guarantee
+  setLocked('CONFIG_FREERTOS_UNICORE', profile.cores === 1 ? 'y' : 'n');
+  if (rtosTasks.some((t) => t.enabled && t.isStaticAlloc)) {
+    setLocked('CONFIG_FREERTOS_SUPPORT_STATIC_ALLOCATION', 'y');
+  }
 
   // PSRAM config
-  if (profile.supportsPsram && project.psramMode !== 'none') {
-    sdkMap.set('CONFIG_SPIRAM', 'y');
+  const psramEnabled = profile.supportsPsram && project.psramMode !== 'none';
+  if (psramEnabled) {
+    setLocked('CONFIG_SPIRAM', 'y');
     if (project.psramMode === 'octal') {
-      sdkMap.set('CONFIG_SPIRAM_MODE_OCT', 'y');
-      sdkMap.set('CONFIG_SPIRAM_SPEED_80M', 'y');
+      setLocked('CONFIG_SPIRAM_MODE_OCT', 'y');
+      setLocked('CONFIG_SPIRAM_SPEED_80M', 'y');
+      sdkMap.delete('CONFIG_SPIRAM_SPEED');
     } else if (project.psramMode === 'hex') {
-      sdkMap.set('CONFIG_SPIRAM_MODE_HEX', 'y');
-      sdkMap.set('CONFIG_SPIRAM_SPEED_200M', 'y');
-      sdkMap.set('CONFIG_SPIRAM_SPEED', '200');
+      setLocked('CONFIG_SPIRAM_MODE_HEX', 'y');
+      setLocked('CONFIG_SPIRAM_SPEED_200M', 'y');
+      setLocked('CONFIG_SPIRAM_SPEED', '200');
     } else {
-      sdkMap.set('CONFIG_SPIRAM_MODE_QUAD', 'y');
-      sdkMap.set('CONFIG_SPIRAM_SPEED_80M', 'y');
+      setLocked('CONFIG_SPIRAM_MODE_QUAD', 'y');
+      setLocked('CONFIG_SPIRAM_SPEED_80M', 'y');
+      sdkMap.delete('CONFIG_SPIRAM_SPEED');
     }
   } else {
-    sdkMap.set('CONFIG_SPIRAM', 'n');
-  }
-
-  // User Kconfig overrides (normalize legacy alias CONFIG_ESP_NOW_SUPPORT -> CONFIG_ESP_WIFI_ESPNOW)
-  const kconfigNotes: string[] = [];
-  for (const ov of kconfigOverrides) {
-    if (ov.key === 'CONFIG_ESP_NOW_SUPPORT') {
-      if (!sdkMap.has('CONFIG_ESP_WIFI_ESPNOW')) {
-        sdkMap.set('CONFIG_ESP_WIFI_ESPNOW', ov.value);
+    setLocked('CONFIG_SPIRAM', 'n');
+    sdkMap.delete('CONFIG_SPIRAM_SPEED');
+    for (const k of [
+      'CONFIG_SPIRAM_USE_MALLOC',
+      'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL',
+      'CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL',
+      'CONFIG_SPIRAM_MEMTEST',
+      'CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP',
+      'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC',
+    ]) {
+      if (sdkMap.has(k)) {
+        sdkMap.delete(k);
+        addNote(`# Omitted ${k} (PSRAM is disabled or unsupported on ${profile.shortName})`);
       }
-      kconfigNotes.push(`# Mapped legacy CONFIG_ESP_NOW_SUPPORT -> CONFIG_ESP_WIFI_ESPNOW`);
-      continue;
     }
-    sdkMap.set(ov.key, ov.value);
   }
 
-  // Enforce ESP-IDF PM dependency: tickless idle required for automatic light sleep
-  if (sdkMap.get('CONFIG_PM_ENABLE') === 'y' && sdkMap.get('CONFIG_FREERTOS_USE_TICKLESS_IDLE') !== 'y') {
-    sdkMap.set('CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'y');
-    kconfigNotes.push('# Auto-enabled CONFIG_FREERTOS_USE_TICKLESS_IDLE=y required by CONFIG_PM_ENABLE');
+  // Enforce chip capability gating for console USB-Serial-JTAG
+  if (!profile.features.usbSerialJtag) {
+    if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
+      addNote(`# Disabled CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG (unavailable on ${profile.shortName})`);
+    }
+    sdkMap.set('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG', 'n');
+  } else if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
+    sdkMap.delete('CONFIG_ESP_CONSOLE_UART_BAUDRATE');
+    addNote('# Omitted CONFIG_ESP_CONSOLE_UART_BAUDRATE (console routed via USB-Serial-JTAG)');
   }
 
-  // Enforce Bluetooth mutual exclusion (NimBLE vs Bluedroid)
-  if (sdkMap.get('CONFIG_BT_ENABLED') === 'y') {
+  // Enforce mutually exclusive GCC compiler optimization flags
+  if (
+    sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_PERF') === 'y' &&
+    sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_SIZE') === 'y'
+  ) {
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'n');
+    addNote('# Resolved conflict: CONFIG_COMPILER_OPTIMIZATION_PERF=y takes precedence over _SIZE');
+  }
+
+  // Enforce Wi-Fi capability & parent-child gating
+  const wifiEnabled = profile.wireless.internalRadio && sdkMap.get('CONFIG_ESP_WIFI_ENABLED') === 'y';
+  if (!wifiEnabled) {
+    sdkMap.set('CONFIG_ESP_WIFI_ENABLED', 'n');
+    for (const k of [
+      'CONFIG_ESP_WIFI_SOFTAP_SUPPORT',
+      'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE',
+      'CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM',
+      'CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM',
+      'CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM',
+      'CONFIG_ESP_WIFI_AMPDU_TX_ENABLED',
+      'CONFIG_ESP_WIFI_AMPDU_RX_ENABLED',
+      'CONFIG_ESP_WIFI_NVS_ENABLED',
+      'CONFIG_ESP_WIFI_IRAM_OPT',
+      'CONFIG_ESP_WIFI_RX_IRAM_OPT',
+      'CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP',
+    ]) {
+      sdkMap.delete(k);
+    }
+    if (requestedEspNow) {
+      addNote('# Ignored ESP-NOW toggle (CONFIG_ESP_WIFI_ENABLED is disabled or unsupported)');
+    }
+  } else if (requestedEspNow) {
+    addNote('# ESP-NOW is built into esp_wifi when CONFIG_ESP_WIFI_ENABLED=y (no standalone Kconfig flag in ESP-IDF v5)');
+  }
+
+  // Enforce Bluetooth capability, parent-child gating & mutual exclusion (NimBLE vs Bluedroid)
+  const btEnabled = profile.wireless.internalRadio && sdkMap.get('CONFIG_BT_ENABLED') === 'y';
+  if (btEnabled) {
     if (sdkMap.get('CONFIG_BT_BLUEDROID_ENABLED') === 'y') {
       sdkMap.set('CONFIG_BT_NIMBLE_ENABLED', 'n');
+      for (const k of [
+        'CONFIG_BT_NIMBLE_MAX_CONNECTIONS',
+        'CONFIG_BT_NIMBLE_ROLE_CENTRAL',
+        'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL',
+      ]) {
+        sdkMap.delete(k);
+      }
     } else {
       sdkMap.set('CONFIG_BT_NIMBLE_ENABLED', 'y');
       sdkMap.set('CONFIG_BT_BLUEDROID_ENABLED', 'n');
     }
-  } else if (!profile.wireless.internalRadio) {
+  } else {
     sdkMap.set('CONFIG_BT_ENABLED', 'n');
     sdkMap.set('CONFIG_BT_NIMBLE_ENABLED', 'n');
     sdkMap.set('CONFIG_BT_BLUEDROID_ENABLED', 'n');
+    for (const k of [
+      'CONFIG_BT_NIMBLE_MAX_CONNECTIONS',
+      'CONFIG_BT_NIMBLE_ROLE_CENTRAL',
+      'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL',
+    ]) {
+      sdkMap.delete(k);
+    }
   }
+
+  // Enforce IEEE 802.15.4 / OpenThread capability & parent-child gating
+  const ieee802154Enabled = profile.wireless.ieee802154 && sdkMap.get('CONFIG_IEEE802154_ENABLED') === 'y';
+  if (!ieee802154Enabled) {
+    sdkMap.set('CONFIG_IEEE802154_ENABLED', 'n');
+    sdkMap.set('CONFIG_OPENTHREAD_ENABLED', 'n');
+    sdkMap.delete('CONFIG_OPENTHREAD_FTD');
+  } else if (sdkMap.get('CONFIG_OPENTHREAD_ENABLED') !== 'y') {
+    sdkMap.delete('CONFIG_OPENTHREAD_FTD');
+  }
+  const openthreadEnabled = ieee802154Enabled && sdkMap.get('CONFIG_OPENTHREAD_ENABLED') === 'y';
+
+  // Enforce ESP-Hosted capability & parent-child gating
+  const espHostedEnabled =
+    profile.wireless.espHostedSupported && sdkMap.get('CONFIG_ESP_HOSTED_ENABLED') === 'y';
+  if (!espHostedEnabled) {
+    sdkMap.set('CONFIG_ESP_HOSTED_ENABLED', 'n');
+    sdkMap.delete('CONFIG_ESP_HOSTED_SDIO_SUPPORT');
+  }
+
+  // Enforce Power Management & Tickless Idle dependency & parent-child gating
+  const pmEnabled = sdkMap.get('CONFIG_PM_ENABLE') === 'y';
+  if (pmEnabled) {
+    if (sdkMap.get('CONFIG_FREERTOS_USE_TICKLESS_IDLE') !== 'y') {
+      sdkMap.set('CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'y');
+      addNote('# Auto-enabled CONFIG_FREERTOS_USE_TICKLESS_IDLE=y required by CONFIG_PM_ENABLE');
+    }
+  } else {
+    sdkMap.delete('CONFIG_PM_DFS_INIT_AUTO');
+    sdkMap.delete('CONFIG_PM_PROFILING');
+    sdkMap.delete('CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP');
+  }
+  if (sdkMap.get('CONFIG_FREERTOS_USE_TICKLESS_IDLE') !== 'y') {
+    sdkMap.delete('CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP');
+  }
+
+  // Enforce Watchdog parent-child gating when explicitly disabled
+  if (sdkMap.get('CONFIG_ESP_TASK_WDT_EN') === 'n') {
+    sdkMap.delete('CONFIG_ESP_TASK_WDT_TIMEOUT_S');
+    sdkMap.delete('CONFIG_ESP_TASK_WDT_PANIC');
+  }
+  if (sdkMap.get('CONFIG_ESP_INT_WDT') === 'n') {
+    sdkMap.delete('CONFIG_ESP_INT_WDT_TIMEOUT_MS');
+  }
+
+  // Enforce MQTT parent-child gating when both protocol versions are explicitly OFF
+  const mqttExplicitOff =
+    sdkMap.get('CONFIG_MQTT_PROTOCOL_311') === 'n' && sdkMap.get('CONFIG_MQTT_PROTOCOL_5') === 'n';
+  if (mqttExplicitOff) {
+    sdkMap.delete('CONFIG_MQTT_TRANSPORT_SSL');
+    sdkMap.delete('CONFIG_MQTT_TRANSPORT_WEBSOCKET');
+  }
+
+  // Determine real ESP-IDF component dependencies for main/CMakeLists.txt from the reconciled sdkMap
+  const hasLedc = ledcTimers.length > 0 || ledcChannels.length > 0;
+  const mqttEnabled =
+    sdkMap.get('CONFIG_MQTT_PROTOCOL_311') === 'y' ||
+    sdkMap.get('CONFIG_MQTT_PROTOCOL_5') === 'y';
+  const reqSet = new Set<string>(['nvs_flash', 'esp_hw_support']);
+  if (adcConfigs.length > 0) reqSet.add('esp_adc');
+  if (pmEnabled) reqSet.add('esp_pm');
+  if (wifiEnabled) {
+    reqSet.add('esp_wifi');
+    reqSet.add('esp_event');
+    reqSet.add('esp_netif');
+  } else if (espHostedEnabled) {
+    reqSet.add('esp_event');
+    reqSet.add('esp_netif');
+  }
+  if (btEnabled) reqSet.add('bt');
+  if (openthreadEnabled) reqSet.add('openthread');
+  if (
+    sdkMap.get('CONFIG_HTTPD_WS_SUPPORT') === 'y' ||
+    sdkMap.has('CONFIG_HTTPD_MAX_REQ_HDR_LEN') ||
+    sdkMap.has('CONFIG_HTTPD_MAX_URI_LEN')
+  ) {
+    reqSet.add('esp_http_server');
+  }
+
+  // Root CMakeLists.txt (range syntax ensures compatibility with CMake 3.16–4.x and IDF v5.x–v6.x)
+  const rootCmakeSeen = new Set<string>();
+  const rootCmake = `cmake_minimum_required(VERSION 3.16...4.0)
+
+# Generated by ESP32 Code Symphony — Target: ${profile.displayName}
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+${wrapHashUserBlock('EXTRA_CMAKE', '# Add custom CMake options here — preserved across regenerations', preservedRootCmake, rootCmakeSeen)}
+project(${sanitizeCIdent(project.name)})
+`;
+
+  // main/CMakeLists.txt (handles ESP-IDF v5.3+/v6.x modular driver split & v6.x externalized mqtt)
+  const mainCmakeSeen = new Set<string>();
+  const modernDriverReqs = hasLedc ? 'esp_driver_gpio esp_driver_ledc' : 'esp_driver_gpio';
+  const mainCmakeLines = [
+    `# Generated by ESP32 Code Symphony — compatible with ESP-IDF v5.x and v6.x`,
+    `if(IDF_VERSION_MAJOR GREATER_EQUAL 6 OR (IDF_VERSION_MAJOR EQUAL 5 AND IDF_VERSION_MINOR GREATER_EQUAL 3))`,
+    `    set(STUDIO_DRIVER_REQS ${modernDriverReqs})`,
+    `else()`,
+    `    set(STUDIO_DRIVER_REQS driver)`,
+    `endif()`,
+    `set(STUDIO_EXTRA_SRCS "")`,
+    wrapHashUserBlock(
+      'EXTRA_SRCS',
+      '# Example: list(APPEND STUDIO_EXTRA_SRCS "my_sensor.c")',
+      preservedMainCmake,
+      mainCmakeSeen
+    ),
+    `set(STUDIO_EXTRA_REQS "")`,
+  ];
+  if (mqttEnabled) {
+    mainCmakeLines.push(
+      `if(IDF_VERSION_MAJOR LESS 6)`,
+      `    list(APPEND STUDIO_EXTRA_REQS mqtt)`,
+      `endif()`
+    );
+  }
+  mainCmakeLines.push(
+    wrapHashUserBlock(
+      'EXTRA_REQUIRES',
+      '# Example: list(APPEND STUDIO_EXTRA_REQS esp_http_client)',
+      preservedMainCmake,
+      mainCmakeSeen
+    ),
+    `idf_component_register(`,
+    `    SRCS "main.c" "board_init.c" "rtos_config.c" \${STUDIO_EXTRA_SRCS}`,
+    `    INCLUDE_DIRS "."`,
+    `    REQUIRES ${Array.from(reqSet).join(' ')} \${STUDIO_DRIVER_REQS} \${STUDIO_EXTRA_REQS}`,
+    `)`,
+    ``
+  );
+  const mainCmake = mainCmakeLines.join('\n');
+
+  // Serialize sdkconfig.defaults — verified ESP-IDF v5.x Kconfig symbols only
+  const orderedLines: string[] = [
+    `# Generated by ESP32 Code Symphony`,
+    `# Target: ${profile.displayName} (${project.boardPreset})`,
+    `# Minimum recommended ESP-IDF: ${profile.recommendedIdfMinVersion}`,
+    `CONFIG_IDF_TARGET="${project.chipTarget}"`,
+  ];
 
   for (const [key, val] of sdkMap.entries()) {
     const trimmed = val.trim();
@@ -223,7 +565,7 @@ project(${sanitizeCIdent(project.name)})
   }
   const sdkLines = [...orderedLines, ...kconfigNotes];
 
-  // 4. partitions.csv
+  // partitions.csv
   const sortedParts = partitions.slice().sort((a, b) => a.orderIndex - b.orderIndex);
   const hasOtaApp = sortedParts.some((p) => p.type === 'app' && p.subtype.startsWith('ota_'));
   const hasOtaData = sortedParts.some((p) => p.type === 'data' && p.subtype === 'ota');
@@ -239,13 +581,50 @@ project(${sanitizeCIdent(project.name)})
     ),
   ];
 
-  // 5. main/idf_component.yml
+  // main/idf_component.yml (omit esp_hosted/esp_wifi_remote when ESP-Hosted is disabled or unsupported)
+  const omittedComps: string[] = [];
+  const compNotes: string[] = [];
+  const activeComponents = managedComponents.filter((c) => {
+    const isHostedPkg =
+      c.registryName === 'espressif/esp_hosted' || c.registryName === 'espressif/esp_wifi_remote';
+    if (isHostedPkg && !espHostedEnabled) {
+      omittedComps.push(c.registryName);
+      return false;
+    }
+    return true;
+  });
+  const formattedCompLines = activeComponents.map((c) => {
+    let ver = c.versionConstraint;
+    if (c.registryName === 'espressif/led_strip' && ver === '^2.5.4') {
+      ver = '^3.0.0';
+      compNotes.push('## Upgraded espressif/led_strip ^2.5.4 -> ^3.0.0 for ESP-IDF v5.x/v6.x compatibility');
+    } else if (c.registryName === 'espressif/cjson' && ver === '^1.7.17') {
+      ver = '^1.7.19';
+      compNotes.push('## Upgraded espressif/cjson ^1.7.17 -> ^1.7.19 for ESP-IDF v6.x compatibility');
+    }
+    return `  ${c.registryName}: "${ver}"`;
+  });
+  const hasMqttComponent = activeComponents.some((c) => c.registryName === 'espressif/mqtt');
+  const mqttManifestLines =
+    mqttEnabled && !hasMqttComponent
+      ? [
+          `  espressif/mqtt:`,
+          `    version: "^1.2.0"`,
+          `    rules:`,
+          `      - if: "idf_version >=6.0"`,
+        ]
+      : [];
   const componentLines = [
     `## Generated by ESP32 Code Symphony`,
+    ...omittedComps.map(
+      (n) => `## Omitted ${n} (CONFIG_ESP_HOSTED_ENABLED is disabled or unsupported on ${profile.shortName})`
+    ),
+    ...compNotes,
     `dependencies:`,
     `  idf:`,
     `    version: "${profile.recommendedIdfMinVersion}"`,
-    ...managedComponents.map((c) => `  ${c.registryName}: "${c.versionConstraint}"`),
+    ...formattedCompLines,
+    ...mqttManifestLines,
   ];
 
   // 6. main/board_init.h
@@ -281,6 +660,8 @@ esp_err_t studio_board_init(void);
 esp_err_t studio_ledc_init(void);
 esp_err_t studio_adc_init(void);
 esp_err_t studio_sleep_config_init(void);
+
+${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here — preserved across regenerations', preservedBoardH)}
 
 #ifdef __cplusplus
 }
@@ -346,17 +727,23 @@ esp_err_t studio_sleep_config_init(void);
       );
     }
   }
-  if (wakeSources.includes('gpio_wakeup') && profile.features.supportsGpioDeepSleepWakeup) {
-    if (rtcWakePins.length > 0) {
-      const maskExpr = rtcWakePins.map((p) => `(1ULL << GPIO_NUM_${p.gpioNum})`).join(' | ');
-      sleepBodyLines.push(
-        `    ESP_ERROR_CHECK(esp_deep_sleep_enable_gpio_wakeup(${maskExpr}, ESP_GPIO_WAKEUP_GPIO_LOW));`
-      );
-    } else {
-      sleepBodyLines.push(
-        `    // Deep-sleep GPIO wakeup selected: mark LP/RTC GPIOs in Pinout tab`
-      );
-    }
+  const usesDeepSleepGpioWake =
+    wakeSources.includes('gpio_wakeup') &&
+    profile.features.supportsGpioDeepSleepWakeup &&
+    rtcWakePins.length > 0;
+  if (usesDeepSleepGpioWake) {
+    const maskExpr = rtcWakePins.map((p) => `(1ULL << GPIO_NUM_${p.gpioNum})`).join(' | ');
+    sleepBodyLines.push(
+      `#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)`,
+      `    ESP_ERROR_CHECK(esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(${maskExpr}, ESP_GPIO_WAKEUP_GPIO_LOW));`,
+      `#else`,
+      `    ESP_ERROR_CHECK(esp_deep_sleep_enable_gpio_wakeup(${maskExpr}, ESP_GPIO_WAKEUP_GPIO_LOW));`,
+      `#endif`
+    );
+  } else if (wakeSources.includes('gpio_wakeup') && profile.features.supportsGpioDeepSleepWakeup) {
+    sleepBodyLines.push(
+      `    // Deep-sleep GPIO wakeup selected: mark LP/RTC GPIOs in Pinout tab`
+    );
   }
   if (wakeSources.includes('touch') && profile.features.touch) {
     sleepBodyLines.push(`    ESP_ERROR_CHECK(esp_sleep_enable_touchpad_wakeup());`);
@@ -430,8 +817,7 @@ esp_err_t studio_sleep_config_init(void);
 
   const boardInitC = `#include "board_init.h"
 #include "esp_log.h"
-#include "driver/ledc.h"
-#include "esp_sleep.h"
+${usesDeepSleepGpioWake ? '#include "esp_idf_version.h"\n' : ''}${hasLedc ? '#include "driver/ledc.h"\n' : ''}#include "esp_sleep.h"
 ${adcConfigs.length > 0 ? `#include "esp_adc/adc_oneshot.h"\n#include "esp_adc/adc_cali.h"\n#include "esp_adc/adc_cali_scheme.h"\n` : ''}
 static const char *TAG = "BOARD_INIT";
 ${adcStaticHandles.length > 0 ? adcStaticHandles.join('\n') + '\n' : ''}
@@ -474,6 +860,8 @@ ${pins
     ESP_ERROR_CHECK(studio_ledc_init());
     ESP_ERROR_CHECK(studio_adc_init());
     ESP_ERROR_CHECK(studio_sleep_config_init());
+
+    ${wrapUserBlock('CUSTOM_INIT', '    // Add custom board init calls here — preserved across regenerations', preservedBoardC)}
     return ESP_OK;
 }
 
@@ -498,15 +886,17 @@ ${
 ${ledcChannels
   .map((c) => {
     const matchedTimer = ledcTimers.find((t) => t.timerIdx === c.timerIdx);
+    if (!matchedTimer) {
+      return `    // Skipped LEDC_CHANNEL_${c.channelIdx}: referenced LEDC_TIMER_${c.timerIdx} does not exist`;
+    }
     const mode =
-      profile.features.ledcHighSpeed && matchedTimer?.speedMode === 'HIGH_SPEED'
+      profile.features.ledcHighSpeed && matchedTimer.speedMode === 'HIGH_SPEED'
         ? 'HIGH_SPEED'
         : 'LOW_SPEED';
     return `    ledc_channel_config_t ledc_ch_${c.channelIdx} = {
         .speed_mode     = LEDC_${mode}_MODE,
         .channel        = LEDC_CHANNEL_${c.channelIdx},
         .timer_sel      = LEDC_TIMER_${c.timerIdx},
-        .intr_type      = LEDC_INTR_DISABLE,
         .gpio_num       = GPIO_NUM_${c.gpioNum},
         .duty           = ${c.defaultDuty},
         .hpoint         = ${c.hpoint},
@@ -621,44 +1011,88 @@ ${enabledTasks
     return `    BaseType_t ok_${sym} = xTaskCreatePinnedToCore(${fn}, "${t.name}", ${t.stackSize}, NULL, ${t.priority}, NULL, ${coreArg});\n    configASSERT(ok_${sym} == pdPASS);`;
   })
   .join('\n')}
+
+    ${wrapUserBlock('CUSTOM_RTOS', '    // Add custom queues, timers, or tasks here — preserved across regenerations', preservedRtosC)}
 }
 `;
 
-  // 10. main/main.c with strict USER CODE preservation
-  const mainC = `#include <stdio.h>
-#include "esp_log.h"
-#include "nvs_flash.h"
-#include "board_init.h"
-#include "rtos_config.h"
-
-${wrapUserBlock(
-  'INCLUDES',
-  `// Add custom headers here — preserved across regenerations`,
-  preservedBlocks
-)}
-
-static const char *TAG = "MAIN";
-
-${wrapUserBlock(
-  'PRIVATE_DEFS',
-  `// Add custom structs, globals, or helper functions here`,
-  preservedBlocks
-)}
-
-${enabledTasks
-  .map(
-    (t) => `void ${sanitizeCIdent(t.entryFn)}(void *pvParameters) {
+  // 10. main/main.c with strict USER CODE preservation & orphan block rescue
+  const mainSeenTags = new Set<string>();
+  const mainTaskBlocks = enabledTasks
+    .map(
+      (t) => `void ${sanitizeCIdent(t.entryFn)}(void *pvParameters) {
+    (void)pvParameters;
     ${wrapUserBlock(
       `TASK_${sanitizeCIdent(t.name).toUpperCase()}`,
       `    ESP_LOGI(TAG, "${t.name} running on core %d", xPortGetCoreID());
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }`,
-      preservedBlocks
+      preservedBlocks,
+      mainSeenTags
     )}
 }`
-  )
-  .join('\n\n')}
+    )
+    .join('\n\n');
+
+  const mainIncludesBlock = wrapUserBlock(
+    'INCLUDES',
+    `// Add custom headers here — preserved across regenerations`,
+    preservedBlocks,
+    mainSeenTags
+  );
+  const mainPrivateDefsBlock = wrapUserBlock(
+    'PRIVATE_DEFS',
+    `// Add custom structs, globals, or helper functions here`,
+    preservedBlocks,
+    mainSeenTags
+  );
+  const mainPreInitBlock = wrapUserBlock(
+    'PRE_INIT',
+    `    // Runs before board_init() and FreeRTOS task startup`,
+    preservedBlocks,
+    mainSeenTags
+  );
+  const mainAppLoopBlock = wrapUserBlock(
+    'APP_MAIN_LOOP',
+    `    ESP_LOGI(TAG, "${project.name} ready on ${profile.displayName}");`,
+    preservedBlocks,
+    mainSeenTags
+  );
+
+  // Rescue any USER CODE block whose task/section was renamed, disabled, or deleted
+  const newlyOrphanedTags: string[] = [];
+  const rescuedSections: string[] = [];
+  if (preserveUserCode) {
+    for (const [tag, body] of preservedBlocks.entries()) {
+      if (mainSeenTags.has(tag) || tag === 'ORPHANED_BLOCKS') continue;
+      if (tag.startsWith('TASK_') && isDefaultStubTaskBody(body)) continue;
+      if (!body.trim()) continue;
+      newlyOrphanedTags.push(tag);
+      rescuedSections.push(`/* --- ORPHANED: ${tag} --- */${body.startsWith('\n') ? body : `\n${body}`}${body.endsWith('\n') ? '' : '\n'}`);
+    }
+  }
+  const previousOrphanBody = preserveUserCode ? preservedBlocks.get('ORPHANED_BLOCKS') || '' : '';
+  const hasOrphanContent = rescuedSections.length > 0 || Boolean(previousOrphanBody.trim());
+  const orphanSection = hasOrphanContent
+    ? `\n#if 0\n/* USER CODE BEGIN ORPHANED_BLOCKS */${
+        previousOrphanBody ? (previousOrphanBody.endsWith('\n') ? previousOrphanBody : `${previousOrphanBody}\n`) : '\n/* Preserved from removed/renamed tasks — review and move back when ready */\n'
+      }${rescuedSections.join('\n')}/* USER CODE END ORPHANED_BLOCKS */\n#endif\n`
+    : '';
+
+  const mainC = `#include <stdio.h>
+#include "esp_log.h"
+#include "nvs_flash.h"
+#include "board_init.h"
+#include "rtos_config.h"
+
+${mainIncludesBlock}
+
+static const char *TAG = "MAIN";
+
+${mainPrivateDefsBlock}
+
+${mainTaskBlocks}
 
 void app_main(void) {
     esp_err_t ret = nvs_flash_init();
@@ -668,38 +1102,66 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(ret);
 
-    ${wrapUserBlock(
-      'PRE_INIT',
-      `    // Runs before board_init() and FreeRTOS task startup`,
-      preservedBlocks
-    )}
+    ${mainPreInitBlock}
 
     ESP_ERROR_CHECK(studio_board_init());
     studio_rtos_init();
 
-    ${wrapUserBlock(
-      'APP_MAIN_LOOP',
-      `    ESP_LOGI(TAG, "${project.name} ready on ${profile.displayName}");`,
-      preservedBlocks
-    )}
+    ${mainAppLoopBlock}
 }
-`;
+${orphanSection}`;
+
+  const totalMainPreserved = preserveUserCode
+    ? Array.from(mainSeenTags).filter((t) => preservedBlocks.has(t)).length +
+      (previousOrphanBody.trim() ? 1 : 0) +
+      newlyOrphanedTags.length
+    : 0;
 
   return [
-    { path: 'CMakeLists.txt', description: 'Root ESP-IDF CMake project file', content: rootCmake },
-    { path: 'sdkconfig.defaults', description: 'Verified ESP-IDF v5 Kconfig overrides (clock, flash, PSRAM, PM, wireless)', content: sdkLines.join('\n') + '\n' },
+    {
+      path: 'CMakeLists.txt',
+      description: 'Root ESP-IDF CMake project file (CMake 3.16–4.x)',
+      content: rootCmake,
+      preservedUserBlocks: preserveUserCode ? preservedRootCmake.size : 0,
+    },
+    {
+      path: 'sdkconfig.defaults',
+      description: 'Verified ESP-IDF v5/v6 Kconfig overrides (clock, flash, PSRAM, PM, wireless)',
+      content: sdkLines.join('\n') + '\n',
+    },
     { path: 'partitions.csv', description: 'Custom Flash partition table', content: partLines.join('\n') + '\n' },
-    { path: 'main/CMakeLists.txt', description: 'Main component registration with explicit REQUIRES', content: mainCmake },
+    {
+      path: 'main/CMakeLists.txt',
+      description: 'Main component registration (IDF v5.x/v6.x + preserved EXTRA_SRCS/REQUIRES)',
+      content: mainCmake,
+      preservedUserBlocks: preserveUserCode ? preservedMainCmake.size : 0,
+    },
     { path: 'main/idf_component.yml', description: `ESP Component Registry manifest (idf ${profile.recommendedIdfMinVersion})`, content: componentLines.join('\n') + '\n' },
-    { path: 'main/board_init.h', description: 'Generated GPIO pin & clock reference header', content: boardInitH },
-    { path: 'main/board_init.c', description: `Real ESP-IDF v5 GPIO, LEDC, ADC (${profile.adcCaliScheme}) & sleep init`, content: boardInitC },
+    {
+      path: 'main/board_init.h',
+      description: 'Generated GPIO pin & clock reference header',
+      content: boardInitH,
+      preservedUserBlocks: preserveUserCode ? preservedBoardH.size : 0,
+    },
+    {
+      path: 'main/board_init.c',
+      description: `Real ESP-IDF v5/v6 GPIO, LEDC, ADC (${profile.adcCaliScheme}) & sleep init`,
+      content: boardInitC,
+      preservedUserBlocks: preserveUserCode ? preservedBoardC.size : 0,
+    },
     { path: 'main/rtos_config.h', description: 'FreeRTOS IPC handles & task prototypes', content: rtosConfigH },
-    { path: 'main/rtos_config.c', description: 'FreeRTOS static/dynamic task creation with configASSERT checks', content: rtosConfigC },
+    {
+      path: 'main/rtos_config.c',
+      description: 'FreeRTOS static/dynamic task creation with configASSERT checks',
+      content: rtosConfigC,
+      preservedUserBlocks: preserveUserCode ? preservedRtosC.size : 0,
+    },
     {
       path: 'main/main.c',
-      description: 'Application entry point (USER CODE blocks preserved)',
+      description: 'Application entry point (USER CODE blocks & orphans preserved)',
       content: mainC,
-      preservedUserBlocks: preservedBlocks.size,
+      preservedUserBlocks: totalMainPreserved,
+      ...(newlyOrphanedTags.length > 0 ? { orphanedUserBlocks: newlyOrphanedTags } : {}),
     },
     {
       path: '.vscode/settings.json',
@@ -737,7 +1199,7 @@ idf.py -p <PORT> flash monitor
 \`\`\`
 
 ## Preserving Your Code
-Keep custom logic inside \`/* USER CODE BEGIN ... */\` and \`/* USER CODE END ... */\` blocks in \`main/main.c\`. Re-generating from ESP32 Code Symphony preserves those sections automatically.
+Keep custom logic inside \`/* USER CODE BEGIN ... */\` and \`/* USER CODE END ... */\` blocks in \`main/main.c\`, \`main/board_init.h\`, \`main/board_init.c\`, and \`main/rtos_config.c\`, and custom files/deps inside \`# USER CODE BEGIN EXTRA_SRCS\` / \`EXTRA_REQUIRES\` in \`main/CMakeLists.txt\`. Re-generating preserves those blocks automatically and backs up any modified files to \`.symphony-backup/\`.
 
 ## Reverse-Sync Back to Studio
 After running \`idf.py menuconfig\` or editing \`partitions.csv\`, import the updated files back via **Reverse-Sync Import** inside ESP32 Code Symphony.
@@ -746,42 +1208,267 @@ After running \`idf.py menuconfig\` or editing \`partitions.csv\`, import the up
   ];
 }
 
+interface SymphonyManifest {
+  version: 1;
+  projectId: string;
+  chipTarget: string;
+  generatedAt: string;
+  files: Record<string, { sha256: string }>;
+}
+
+export interface WorkspaceSyncResult {
+  artifacts: GeneratedArtifact[];
+  writtenFiles: string[];
+  removedFiles: string[];
+  backedUpFiles: string[];
+  skippedFiles: string[];
+  orphanedUserBlocks: string[];
+  preservedBlocksCount: number;
+  staleSdkconfig: boolean;
+  backupDir?: string;
+  warnings: string[];
+}
+
+export function loadExistingProjectFiles(workspaceDir: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const resolvedRoot = path.resolve(workspaceDir);
+  for (const relPath of Object.keys(FILE_MARKER_STYLES)) {
+    const abs = path.resolve(resolvedRoot, relPath);
+    if (!abs.startsWith(resolvedRoot + path.sep)) continue;
+    if (fs.existsSync(abs)) {
+      try {
+        result[relPath] = fs.readFileSync(abs, 'utf-8');
+      } catch {
+        // Ignore unreadable file; caller warnings surface issues during sync
+      }
+    }
+  }
+  return result;
+}
+
+function readManifest(workspaceDir: string): SymphonyManifest | null {
+  const manifestPath = path.join(workspaceDir, MANIFEST_FILENAME);
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as Partial<SymphonyManifest>;
+    if (parsed && parsed.version === 1 && parsed.files && typeof parsed.files === 'object') {
+      return parsed as SymphonyManifest;
+    }
+  } catch {
+    logger.warn('codegen', 'Corrupt .symphony-manifest.json ignored; falling back to safe backup mode', {
+      workspaceDir,
+    });
+  }
+  return null;
+}
+
+function writeFileAtomic(targetPath: string, content: string): void {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.symphony.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf-8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
 export function writeArtifactsToWorkspace(
   workspaceDir: string,
   state: ProjectFullState,
   preserveUserCode: boolean
-): { artifacts: GeneratedArtifact[]; writtenFiles: string[]; preservedBlocksCount: number } {
-  const mainCPath = path.join(workspaceDir, 'main', 'main.c');
-  let existingMainC: string | undefined;
-  if (preserveUserCode && fs.existsSync(mainCPath)) {
-    existingMainC = fs.readFileSync(mainCPath, 'utf-8');
-  }
-
-  const artifacts = generateArtifacts(state, existingMainC, preserveUserCode);
+): WorkspaceSyncResult {
+  const resolvedRoot = path.resolve(workspaceDir);
+  const existingFiles = loadExistingProjectFiles(resolvedRoot);
+  const prevManifest = readManifest(resolvedRoot);
+  const warnings: string[] = [];
+  const backedUpFiles: string[] = [];
+  const skippedFiles: string[] = [];
+  const removedFiles: string[] = [];
   const writtenFiles: string[] = [];
 
+  const backupStamp = formatBackupTimestamp();
+  const backupRoot = path.join(resolvedRoot, BACKUP_DIRNAME, backupStamp);
+  let backupUsed = false;
+
+  const backupExistingFile = (relPath: string, absPath: string) => {
+    const dst = path.resolve(backupRoot, relPath);
+    if (!dst.startsWith(path.resolve(backupRoot) + path.sep)) return;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(absPath, dst);
+    backedUpFiles.push(relPath);
+    backupUsed = true;
+  };
+
+  // Validate USER CODE markers before regenerating so corrupted files are never overwritten
+  const blockedPaths = new Set<string>();
+  if (preserveUserCode) {
+    for (const [relPath, style] of Object.entries(FILE_MARKER_STYLES)) {
+      const content = existingFiles[relPath];
+      if (!content) continue;
+      const problems = findUnclosedUserBlocks(content, style);
+      if (problems.length > 0) {
+        const absPath = path.resolve(resolvedRoot, relPath);
+        backupExistingFile(relPath, absPath);
+        blockedPaths.add(relPath);
+        skippedFiles.push(relPath);
+        warnings.push(
+          `Skipped overwriting ${relPath} to protect user code (${problems.join('; ')}). Backup saved to ${BACKUP_DIRNAME}/${backupStamp}/${relPath}.`
+        );
+      }
+    }
+  }
+
+  const artifacts = generateArtifacts(state, existingFiles, preserveUserCode);
+  const newManifestFiles: Record<string, { sha256: string }> = {};
+  const nextPathSet = new Set(artifacts.map((a) => a.path));
+
+  let prevSdkHash: string | undefined;
+  let nextSdkHash: string | undefined;
+
   for (const art of artifacts) {
-    const targetPath = path.resolve(workspaceDir, art.path);
-    if (!targetPath.startsWith(path.resolve(workspaceDir) + path.sep)) {
+    const targetPath = path.resolve(resolvedRoot, art.path);
+    if (!targetPath.startsWith(resolvedRoot + path.sep)) {
       throw new Error(`Invalid artifact path: ${art.path}`);
     }
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, art.content, 'utf-8');
+
+    const nextHash = sha256Hex(art.content);
+    if (art.path === 'sdkconfig.defaults') {
+      prevSdkHash = prevManifest?.files[art.path]?.sha256;
+      nextSdkHash = nextHash;
+    }
+
+    if (blockedPaths.has(art.path)) {
+      if (prevManifest?.files[art.path]) {
+        newManifestFiles[art.path] = prevManifest.files[art.path];
+      }
+      continue;
+    }
+
+    if (fs.existsSync(targetPath)) {
+      const diskBytes = fs.readFileSync(targetPath);
+      const diskHash = sha256Hex(diskBytes);
+      const knownGenHash = prevManifest?.files[art.path]?.sha256;
+      // Back up if content is changing AND either:
+      //  - file was modified outside our previous manifest hash, OR
+      //  - this workspace had no manifest yet (first safe migration), OR
+      //  - preserveUserCode was explicitly turned OFF
+      const changed = diskHash !== nextHash;
+      const modifiedByUser = knownGenHash ? diskHash !== knownGenHash : true;
+      if (changed && (modifiedByUser || !preserveUserCode)) {
+        backupExistingFile(art.path, targetPath);
+      }
+      if (!changed) {
+        newManifestFiles[art.path] = { sha256: nextHash };
+        writtenFiles.push(art.path);
+        continue;
+      }
+    }
+
+    writeFileAtomic(targetPath, art.content);
+    newManifestFiles[art.path] = { sha256: nextHash };
     writtenFiles.push(art.path);
   }
 
+  // Safely clean up obsolete generator-owned files that are no longer emitted (never touch user files)
+  if (prevManifest) {
+    const protectedDirs = new Set([resolvedRoot, path.join(resolvedRoot, 'main'), path.join(resolvedRoot, '.vscode')]);
+    for (const [oldRelPath, meta] of Object.entries(prevManifest.files)) {
+      if (nextPathSet.has(oldRelPath) || blockedPaths.has(oldRelPath)) continue;
+      if (oldRelPath === MANIFEST_FILENAME || oldRelPath.startsWith(`${BACKUP_DIRNAME}/`)) continue;
+      const oldAbs = path.resolve(resolvedRoot, oldRelPath);
+      if (!oldAbs.startsWith(resolvedRoot + path.sep)) continue;
+      if (!fs.existsSync(oldAbs)) continue;
+
+      const diskHash = sha256Hex(fs.readFileSync(oldAbs));
+      if (diskHash !== meta.sha256) {
+        backupExistingFile(oldRelPath, oldAbs);
+        warnings.push(
+          `Removed obsolete generated file ${oldRelPath} (backed up local edits to ${BACKUP_DIRNAME}/${backupStamp}/${oldRelPath}).`
+        );
+      }
+      fs.unlinkSync(oldAbs);
+      removedFiles.push(oldRelPath);
+
+      // Remove empty parent subdirectories created strictly for removed generated files
+      let dir = path.dirname(oldAbs);
+      while (dir.startsWith(resolvedRoot + path.sep) && !protectedDirs.has(dir)) {
+        try {
+          if (fs.readdirSync(dir).length === 0) {
+            fs.rmdirSync(dir);
+            dir = path.dirname(dir);
+          } else {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+    }
+  }
+
+  // Persist manifest atomically so subsequent regenerations accurately detect user edits & removed files
+  const nextManifest: SymphonyManifest = {
+    version: 1,
+    projectId: state.project.id,
+    chipTarget: state.project.chipTarget,
+    generatedAt: new Date().toISOString(),
+    files: newManifestFiles,
+  };
+  writeFileAtomic(path.join(resolvedRoot, MANIFEST_FILENAME), JSON.stringify(nextManifest, null, 2) + '\n');
+
+  // Detect stale ESP-IDF sdkconfig when sdkconfig.defaults updated
+  const sdkconfigPath = path.join(resolvedRoot, 'sdkconfig');
+  const staleSdkconfig =
+    fs.existsSync(sdkconfigPath) &&
+    Boolean(nextSdkHash) &&
+    prevSdkHash !== nextSdkHash;
+  if (staleSdkconfig) {
+    warnings.push(
+      `sdkconfig.defaults changed while an existing sdkconfig is present. Run "idf.py fullclean" (or delete sdkconfig and run "idf.py reconfigure") so updated Kconfig settings take effect.`
+    );
+  }
+
   const mainArt = artifacts.find((a) => a.path === 'main/main.c');
-  const preservedBlocksCount = mainArt?.preservedUserBlocks || 0;
+  const orphanedUserBlocks = mainArt?.orphanedUserBlocks || [];
+  if (orphanedUserBlocks.length > 0) {
+    warnings.push(
+      `Preserved ${orphanedUserBlocks.length} orphaned USER CODE block(s) inside #if 0 in main/main.c: ${orphanedUserBlocks.join(', ')}.`
+    );
+  }
+
+  const preservedBlocksCount = artifacts.reduce(
+    (sum, a) => sum + (a.preservedUserBlocks || 0),
+    0
+  );
+
   logger.info('codegen', 'Wrote generated artifacts to workspace', {
     projectId: state.project.id,
-    workspaceDir,
+    workspaceDir: resolvedRoot,
     fileCount: writtenFiles.length,
+    removedCount: removedFiles.length,
+    backedUpCount: backedUpFiles.length,
+    skippedCount: skippedFiles.length,
     preservedBlocksCount,
+    orphanedCount: orphanedUserBlocks.length,
+    staleSdkconfig,
   });
 
   return {
     artifacts,
     writtenFiles,
+    removedFiles,
+    backedUpFiles,
+    skippedFiles,
+    orphanedUserBlocks,
     preservedBlocksCount,
+    staleSdkconfig,
+    ...(backupUsed ? { backupDir: `${BACKUP_DIRNAME}/${backupStamp}` } : {}),
+    warnings,
   };
 }

@@ -104,6 +104,70 @@ export function KconfigControlList({
       )
     : items;
 
+  const getDefaultValue = (key: string): string => {
+    switch (key) {
+      case 'CONFIG_ESP_TASK_WDT_EN':
+      case 'CONFIG_ESP_INT_WDT':
+      case 'CONFIG_MQTT_PROTOCOL_311':
+        return 'y';
+      default:
+        return 'n';
+    }
+  };
+
+  const isKeyOn = (key: string): boolean => {
+    if (key === 'CONFIG_SPIRAM') {
+      return chip.supportsPsram && state.project.psramMode !== 'none';
+    }
+    const raw = overrideMap.get(key) ?? getDefaultValue(key);
+    return raw === 'y';
+  };
+
+  const isDependencyMet = (item: MenuconfigItem): { met: boolean; reason?: string } => {
+    if (
+      item.key === 'CONFIG_ESP_CONSOLE_UART_BAUDRATE' &&
+      chip.features.usbSerialJtag &&
+      isKeyOn('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG')
+    ) {
+      return { met: false, reason: 'Console routed via USB-Serial-JTAG' };
+    }
+    if (
+      (item.key === 'CONFIG_MQTT_TRANSPORT_SSL' || item.key === 'CONFIG_MQTT_TRANSPORT_WEBSOCKET') &&
+      !isKeyOn('CONFIG_MQTT_PROTOCOL_311') &&
+      !isKeyOn('CONFIG_MQTT_PROTOCOL_5')
+    ) {
+      return { met: false, reason: 'Enable MQTT v3.1.1 or MQTT v5.0 first' };
+    }
+    if (!item.dependsOn) return { met: true };
+    if (item.dependsOn === 'CONFIG_SPIRAM') {
+      return isKeyOn('CONFIG_SPIRAM')
+        ? { met: true }
+        : { met: false, reason: 'Enable PSRAM Mode in Project Manager first' };
+    }
+    if (item.dependsOn === 'CONFIG_BT_NIMBLE_ENABLED') {
+      if (!isKeyOn('CONFIG_BT_ENABLED')) {
+        return { met: false, reason: 'Enable CONFIG_BT_ENABLED first' };
+      }
+      if (!isKeyOn('CONFIG_BT_NIMBLE_ENABLED')) {
+        return { met: false, reason: 'Enable CONFIG_BT_NIMBLE_ENABLED first' };
+      }
+      return { met: true };
+    }
+    if (item.dependsOn === 'CONFIG_OPENTHREAD_ENABLED') {
+      if (!isKeyOn('CONFIG_IEEE802154_ENABLED')) {
+        return { met: false, reason: 'Enable CONFIG_IEEE802154_ENABLED first' };
+      }
+      if (!isKeyOn('CONFIG_OPENTHREAD_ENABLED')) {
+        return { met: false, reason: 'Enable CONFIG_OPENTHREAD_ENABLED first' };
+      }
+      return { met: true };
+    }
+    if (!isKeyOn(item.dependsOn)) {
+      return { met: false, reason: `Enable ${item.dependsOn} first` };
+    }
+    return { met: true };
+  };
+
   const handleChange = async (item: MenuconfigItem, nextVal: string) => {
     if (item.key === 'CONFIG_BT_NIMBLE_ENABLED' && nextVal === 'y') {
       await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
@@ -113,6 +177,21 @@ export function KconfigControlList({
     if (item.key === 'CONFIG_BT_BLUEDROID_ENABLED' && nextVal === 'y') {
       await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', 'n', 'wireless');
       await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', 'y', 'wireless');
+      return;
+    }
+    if (item.key === 'CONFIG_COMPILER_OPTIMIZATION_PERF' && nextVal === 'y') {
+      await onSetKconfig('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'n', 'system');
+      await onSetKconfig('CONFIG_COMPILER_OPTIMIZATION_PERF', 'y', 'system');
+      return;
+    }
+    if (item.key === 'CONFIG_COMPILER_OPTIMIZATION_SIZE' && nextVal === 'y') {
+      await onSetKconfig('CONFIG_COMPILER_OPTIMIZATION_PERF', 'n', 'system');
+      await onSetKconfig('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'y', 'system');
+      return;
+    }
+    if (item.key === 'CONFIG_PM_ENABLE' && nextVal === 'y') {
+      await onSetKconfig('CONFIG_PM_ENABLE', 'y', 'power');
+      await onSetKconfig('CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'y', 'power');
       return;
     }
     if (item.key === 'CONFIG_ESP_HOSTED_ENABLED') {
@@ -151,6 +230,8 @@ export function KconfigControlList({
       <div className="divide-y-2 divide-black/10 bg-white">
         {visibleItems.map((item) => {
           const supported = item.requires ? item.requires(chip) : true;
+          const dep = isDependencyMet(item);
+          const interactive = supported && dep.met;
           const val = overrideMap.get(item.key) ?? item.defaultValue;
           const modified = overrideMap.has(item.key) && overrideMap.get(item.key) !== item.defaultValue;
 
@@ -158,7 +239,7 @@ export function KconfigControlList({
             <div
               key={item.key}
               className={`p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                !supported ? 'bg-slate-50 opacity-60' : modified ? 'bg-[#FEF9C3]/45' : 'bg-white'
+                !interactive ? 'bg-slate-50 opacity-60' : modified ? 'bg-[#FEF9C3]/45' : 'bg-white'
               }`}
             >
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -184,25 +265,30 @@ export function KconfigControlList({
                     Unavailable on {chip.shortName}: {item.requiresNote}
                   </p>
                 )}
+                {supported && !dep.met && dep.reason && (
+                  <p className="text-[10.5px] font-mono font-bold text-amber-800">
+                    Inactive in sdkconfig: {dep.reason}
+                  </p>
+                )}
               </div>
 
               <div className="shrink-0 flex items-center gap-2">
                 {item.type === 'bool' && (
                   <button
                     type="button"
-                    disabled={!supported}
+                    disabled={!interactive}
                     onClick={() => handleChange(item, val === 'y' ? 'n' : 'y')}
                     className={`nb-btn px-4 py-1.5 text-[11px] font-mono w-24 disabled:cursor-not-allowed ${
-                      val === 'y' ? 'bg-[#4ADE80]' : 'bg-slate-200'
+                      interactive && val === 'y' ? 'bg-[#4ADE80]' : 'bg-slate-200'
                     }`}
                   >
-                    {val === 'y' ? 'ON (y)' : 'OFF (n)'}
+                    {interactive && val === 'y' ? 'ON (y)' : 'OFF (n)'}
                   </button>
                 )}
 
                 {item.type === 'enum' && item.options && (
                   <select
-                    disabled={!supported}
+                    disabled={!interactive}
                     value={val}
                     onChange={(e) => handleChange(item, e.target.value)}
                     className="nb-select py-1.5 text-[11px] font-mono max-w-[240px]"
@@ -218,7 +304,7 @@ export function KconfigControlList({
                 {item.type === 'int' && (
                   <div className="flex items-center gap-1.5">
                     <IntKconfigInput
-                      disabled={!supported}
+                      disabled={!interactive}
                       min={item.min}
                       max={item.max}
                       value={val}
@@ -235,7 +321,7 @@ export function KconfigControlList({
                 {item.type === 'string' && (
                   <input
                     type="text"
-                    disabled={!supported}
+                    disabled={!interactive}
                     value={val}
                     onChange={(e) => handleChange(item, e.target.value)}
                     className="nb-input w-44 py-1.5 text-xs font-mono"

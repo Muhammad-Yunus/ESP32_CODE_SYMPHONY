@@ -261,6 +261,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         max: 10000,
         unit: 'ms',
         dbCategory: 'system',
+        dependsOn: 'CONFIG_ESP_INT_WDT',
       },
       {
         key: 'CONFIG_ESP_BROWNOUT_DET',
@@ -461,7 +462,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         dependsOn: 'CONFIG_PM_ENABLE',
       },
       {
-        key: 'CONFIG_PM_PROFILING_ENABLE',
+        key: 'CONFIG_PM_PROFILING',
         label: 'Enable PM Lock Profiling',
         description: 'Records time held by each esp_pm_lock_handle_t for power debugging.',
         type: 'bool',
@@ -498,12 +499,13 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       },
       {
         key: 'CONFIG_ESP_WIFI_ESPNOW',
-        label: 'Enable ESP-NOW P2P Protocol',
-        description: 'Connectionless encrypted peer-to-peer vendor action frames.',
+        label: 'ESP-NOW P2P Protocol (Built-in)',
+        description: 'Built into esp_wifi automatically when CONFIG_ESP_WIFI_ENABLED=y (no standalone Kconfig flag in ESP-IDF v5).',
         type: 'bool',
         defaultValue: 'n',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_SOFTAP_SUPPORT',
@@ -513,15 +515,17 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
-        key: 'CONFIG_ESP_WIFI_WPA3_SAE',
+        key: 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE',
         label: 'Enable WPA3-SAE Authentication',
         description: 'Simultaneous Authentication of Equals security support.',
         type: 'bool',
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM',
@@ -534,6 +538,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         unit: 'bufs',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM',
@@ -546,6 +551,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         unit: 'bufs',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM',
@@ -558,6 +564,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         unit: 'bufs',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_AMPDU_TX_ENABLED',
@@ -567,6 +574,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_AMPDU_RX_ENABLED',
@@ -576,6 +584,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_NVS_ENABLED',
@@ -585,6 +594,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_IRAM_OPT',
@@ -594,6 +604,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
       {
         key: 'CONFIG_ESP_WIFI_RX_IRAM_OPT',
@@ -603,6 +614,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'n',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_ESP_WIFI_ENABLED',
       },
     ],
   },
@@ -663,6 +675,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_BT_NIMBLE_ENABLED',
       },
       {
         key: 'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL',
@@ -672,6 +685,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.internalRadio,
+        dependsOn: 'CONFIG_BT_NIMBLE_ENABLED',
       },
     ],
   },
@@ -699,6 +713,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'n',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.ieee802154,
+        dependsOn: 'CONFIG_IEEE802154_ENABLED',
       },
       {
         key: 'CONFIG_OPENTHREAD_FTD',
@@ -728,6 +743,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'n',
         dbCategory: 'wireless',
         requires: (c) => c.wireless.espHostedSupported,
+        dependsOn: 'CONFIG_ESP_HOSTED_ENABLED',
       },
     ],
   },
@@ -841,6 +857,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         dbCategory: 'system',
         requires: (c) => c.supportsPsram,
         requiresNote: 'Requires PSRAM support on active chip',
+        dependsOn: 'CONFIG_SPIRAM',
       },
       {
         key: 'CONFIG_MBEDTLS_SSL_PROTO_TLS1_2',
@@ -1003,6 +1020,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         dbCategory: 'system',
         requires: (c) => c.supportsPsram,
         requiresNote: 'Active chip does not support external PSRAM',
+        dependsOn: 'CONFIG_SPIRAM',
       },
       {
         key: 'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL',
@@ -1015,6 +1033,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         unit: 'bytes',
         dbCategory: 'system',
         requires: (c) => c.supportsPsram,
+        dependsOn: 'CONFIG_SPIRAM',
       },
       {
         key: 'CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL',
@@ -1027,6 +1046,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         unit: 'bytes',
         dbCategory: 'system',
         requires: (c) => c.supportsPsram,
+        dependsOn: 'CONFIG_SPIRAM',
       },
       {
         key: 'CONFIG_SPIRAM_MEMTEST',
@@ -1036,6 +1056,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'system',
         requires: (c) => c.supportsPsram,
+        dependsOn: 'CONFIG_SPIRAM',
       },
       {
         key: 'CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP',
@@ -1046,6 +1067,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         dbCategory: 'system',
         requires: (c) => c.supportsPsram && c.wireless.internalRadio,
         requiresNote: 'Requires both PSRAM and internal Wi-Fi radio',
+        dependsOn: 'CONFIG_SPIRAM',
       },
     ],
   },
