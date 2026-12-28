@@ -1,0 +1,591 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import crypto from 'crypto';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { eq } from 'drizzle-orm';
+import * as schema from './schema.ts';
+import { getChipProfile } from '../chipProfiles/index.ts';
+import { logger } from '../services/logger.ts';
+import type { ChipTarget } from '../../shared/types.ts';
+
+const DB_DIR = path.resolve(process.cwd(), 'server', 'db');
+fs.mkdirSync(DB_DIR, { recursive: true });
+const DB_PATH = path.join(DB_DIR, 'app.sqlite');
+
+export const DEFAULT_WORKSPACE_ROOT = path.resolve(
+  process.env.ESP32_WORKSPACE_ROOT || path.join(os.homedir(), 'esp32-workspaces')
+);
+
+const sqlite = new Database(DB_PATH);
+sqlite.pragma('journal_mode = WAL');
+sqlite.pragma('foreign_keys = ON');
+
+export const db = drizzle(sqlite, { schema });
+
+export function initDatabase() {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      chip_target TEXT NOT NULL,
+      board_preset TEXT NOT NULL,
+      workspace_path TEXT NOT NULL,
+      idf_path TEXT NOT NULL,
+      flash_size_mb INTEGER NOT NULL DEFAULT 16,
+      psram_mode TEXT NOT NULL DEFAULT 'octal',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pin_assignments (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      gpio_num INTEGER NOT NULL,
+      peripheral TEXT NOT NULL,
+      signal TEXT NOT NULL,
+      io_mode TEXT NOT NULL,
+      pull_mode TEXT NOT NULL,
+      drive_strength INTEGER NOT NULL DEFAULT 2,
+      is_rtc_wakeup INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS rtos_tasks (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      core_affinity INTEGER NOT NULL DEFAULT 0,
+      stack_size INTEGER NOT NULL DEFAULT 4096,
+      priority INTEGER NOT NULL DEFAULT 3,
+      entry_fn TEXT NOT NULL,
+      is_static_alloc INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS rtos_sync_objects (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      length INTEGER NOT NULL DEFAULT 10,
+      item_size INTEGER NOT NULL DEFAULT 4
+    );
+    CREATE TABLE IF NOT EXISTS partitions (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      subtype TEXT NOT NULL,
+      offset_hex TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      flags TEXT NOT NULL DEFAULT '',
+      order_index INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS clock_configs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      xtal_mhz INTEGER NOT NULL DEFAULT 40,
+      cpu_freq_mhz INTEGER NOT NULL DEFAULT 240,
+      apb_freq_mhz INTEGER NOT NULL DEFAULT 80,
+      rtc_fast_src TEXT NOT NULL DEFAULT 'RC_FAST_8M',
+      rtc_slow_src TEXT NOT NULL DEFAULT 'RC_SLOW_150K',
+      flash_freq_mhz INTEGER NOT NULL DEFAULT 80,
+      flash_mode TEXT NOT NULL DEFAULT 'dio'
+    );
+    CREATE TABLE IF NOT EXISTS dma_channels (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      channel_idx INTEGER NOT NULL,
+      peripheral TEXT NOT NULL,
+      direction TEXT NOT NULL DEFAULT 'both',
+      priority INTEGER NOT NULL DEFAULT 2
+    );
+    CREATE TABLE IF NOT EXISTS ledc_timers (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      timer_idx INTEGER NOT NULL,
+      speed_mode TEXT NOT NULL DEFAULT 'LOW_SPEED',
+      duty_resolution INTEGER NOT NULL DEFAULT 13,
+      freq_hz INTEGER NOT NULL DEFAULT 5000
+    );
+    CREATE TABLE IF NOT EXISTS ledc_channels (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      channel_idx INTEGER NOT NULL,
+      timer_idx INTEGER NOT NULL,
+      gpio_num INTEGER NOT NULL,
+      default_duty INTEGER NOT NULL DEFAULT 0,
+      hpoint INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS adc_configs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      unit TEXT NOT NULL,
+      channel INTEGER NOT NULL,
+      gpio_num INTEGER NOT NULL,
+      attenuation TEXT NOT NULL DEFAULT '12dB',
+      bit_width INTEGER NOT NULL DEFAULT 12,
+      enable_cali INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS sleep_configs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL DEFAULT 'deep',
+      wakeup_sources_json TEXT NOT NULL DEFAULT '["timer","ext0"]',
+      battery_mah INTEGER NOT NULL DEFAULT 2500,
+      active_current_ma REAL NOT NULL DEFAULT 120,
+      sleep_current_ua REAL NOT NULL DEFAULT 10,
+      active_ms INTEGER NOT NULL DEFAULT 250,
+      sleep_ms INTEGER NOT NULL DEFAULT 59750
+    );
+    CREATE TABLE IF NOT EXISTS kconfig_overrides (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'system'
+    );
+    CREATE TABLE IF NOT EXISTS managed_components (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      registry_name TEXT NOT NULL,
+      version_constraint TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS build_logs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      command TEXT NOT NULL,
+      status TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      error_count INTEGER NOT NULL DEFAULT 0,
+      output_snippet TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+  `);
+
+  const existing = db.select().from(schema.projects).all();
+  if (existing.length === 0) {
+    seedDefaultProject('esp32s3', 'esp32s3_smart_node', 'ESP32-S3-DevKitC-1');
+  }
+}
+
+export function uid(): string {
+  return crypto.randomUUID();
+}
+
+export function buildDefaultPartitions(projectId: string, flashSizeMb: number) {
+  const base = [
+    { name: 'nvs', type: 'data', subtype: 'nvs', offsetHex: '0x009000', sizeBytes: 24 * 1024, flags: '' },
+    { name: 'phy_init', type: 'data', subtype: 'phy', offsetHex: '0x00F000', sizeBytes: 4 * 1024, flags: '' },
+    { name: 'otadata', type: 'data', subtype: 'ota', offsetHex: '0x010000', sizeBytes: 8 * 1024, flags: '' },
+  ];
+
+  if (flashSizeMb <= 4) {
+    return [
+      ...base,
+      { name: 'factory', type: 'app', subtype: 'factory', offsetHex: '0x020000', sizeBytes: 1536 * 1024, flags: '' },
+      { name: 'ota_0', type: 'app', subtype: 'ota_0', offsetHex: '0x1A0000', sizeBytes: 1024 * 1024, flags: '' },
+      { name: 'spiffs', type: 'data', subtype: 'spiffs', offsetHex: '0x2A0000', sizeBytes: 512 * 1024, flags: '' },
+    ].map((p, idx) => ({ id: uid(), projectId, ...p, orderIndex: idx }));
+  }
+
+  const spiffsBytes = flashSizeMb >= 16 ? 2752 * 1024 : 1536 * 1024;
+  return [
+    ...base,
+    { name: 'factory', type: 'app', subtype: 'factory', offsetHex: '0x020000', sizeBytes: 1536 * 1024, flags: '' },
+    { name: 'ota_0', type: 'app', subtype: 'ota_0', offsetHex: '0x1A0000', sizeBytes: 2048 * 1024, flags: '' },
+    { name: 'ota_1', type: 'app', subtype: 'ota_1', offsetHex: '0x3A0000', sizeBytes: 2048 * 1024, flags: '' },
+    { name: 'spiffs', type: 'data', subtype: 'spiffs', offsetHex: '0x5A0000', sizeBytes: spiffsBytes, flags: '' },
+  ].map((p, idx) => ({ id: uid(), projectId, ...p, orderIndex: idx }));
+}
+
+export function seedDefaultProject(
+  chipTarget: ChipTarget,
+  name: string,
+  boardPresetId?: string,
+  customWorkspacePath?: string
+) {
+  const profile = getChipProfile(chipTarget);
+  const board = profile.boards.find((b) => b.id === boardPresetId) || profile.boards[0];
+  const projectId = uid();
+  const safeName = name.replace(/[^a-zA-Z0-9_-]/g, '_') || `${chipTarget}_project`;
+  const workspacePath = customWorkspacePath || path.join(DEFAULT_WORKSPACE_ROOT, safeName);
+  const idfPath = process.env.IDF_PATH || '';
+  const now = new Date().toISOString();
+
+  db.insert(schema.projects).values({
+    id: projectId,
+    name: safeName,
+    chipTarget,
+    boardPreset: board.id,
+    workspacePath,
+    idfPath,
+    flashSizeMb: board.flashSizeMb,
+    psramMode: board.psramMode,
+    updatedAt: now,
+  }).run();
+
+  // Pins
+  for (const p of board.defaultPins) {
+    db.insert(schema.pinAssignments).values({
+      id: uid(),
+      projectId,
+      ...p,
+    }).run();
+  }
+
+  // Tasks adapting to single-core vs dual-core
+  const isDual = profile.cores > 1;
+  const tasks = [
+    { name: 'SensorTask', coreAffinity: 0, stackSize: 4096, priority: 3, entryFn: 'sensor_task_entry', isStaticAlloc: false, enabled: true },
+    { name: 'NetTask', coreAffinity: isDual ? 1 : 0, stackSize: 8192, priority: 5, entryFn: 'net_task_entry', isStaticAlloc: false, enabled: true },
+    { name: 'DisplayTask', coreAffinity: 0, stackSize: 3072, priority: 2, entryFn: 'display_task_entry', isStaticAlloc: false, enabled: true },
+    { name: 'IdleDaemon', coreAffinity: isDual ? -1 : 0, stackSize: 2048, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
+  ];
+  for (const t of tasks) {
+    db.insert(schema.rtosTasks).values({ id: uid(), projectId, ...t }).run();
+  }
+
+  // Sync objects
+  const syncs = [
+    { name: 'xSensorQueue', type: 'queue', length: 16, itemSize: 12 },
+    { name: 'xI2cBusMutex', type: 'mutex', length: 1, itemSize: 0 },
+    { name: 'xNetReadyEvents', type: 'event_group', length: 1, itemSize: 4 },
+  ];
+  for (const s of syncs) {
+    db.insert(schema.rtosSyncObjects).values({ id: uid(), projectId, ...s }).run();
+  }
+
+  // Partitions
+  for (const part of buildDefaultPartitions(projectId, board.flashSizeMb)) {
+    db.insert(schema.partitions).values(part).run();
+  }
+
+  // Clock config using real per-chip root oscillator defaults
+  const defaultRcFast = profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M';
+  const defaultRcSlow = profile.rcSlowKhz === 150 ? 'RC_SLOW_150K' : 'RC_SLOW_136K';
+  db.insert(schema.clockConfigs).values({
+    id: uid(),
+    projectId,
+    xtalMhz: profile.defaultXtalMhz,
+    cpuFreqMhz: profile.maxCpuFreqMhz,
+    apbFreqMhz: profile.apbFreqMhz,
+    rtcFastSrc: defaultRcFast,
+    rtcSlowSrc: 'XTAL_32K',
+    flashFreqMhz: 80,
+    flashMode: chipTarget === 'esp32p4' ? 'qio' : 'dio',
+  }).run();
+
+  // DMA channels (only peripherals actually supported by the target)
+  const dmaDefaults: Array<{ channelIdx: number; peripheral: string; direction: string; priority: number }> = [];
+  if (profile.dma.peripherals.includes('SPI2')) {
+    dmaDefaults.push({ channelIdx: 0, peripheral: 'SPI2', direction: 'both', priority: 3 });
+  }
+  if (profile.dma.peripherals.includes('ADC')) {
+    dmaDefaults.push({ channelIdx: 1, peripheral: 'ADC', direction: 'rx', priority: 2 });
+  } else if (profile.dma.peripherals.includes('I2S0')) {
+    dmaDefaults.push({ channelIdx: 1, peripheral: 'I2S0', direction: 'tx', priority: 2 });
+  }
+  if (dmaDefaults.length > 0) {
+    db.insert(schema.dmaChannels).values(dmaDefaults.map((d) => ({ id: uid(), projectId, ...d }))).run();
+  }
+
+  // LEDC Timers & Channels
+  db.insert(schema.ledcTimers).values([
+    { id: uid(), projectId, timerIdx: 0, speedMode: profile.features.ledcHighSpeed ? 'HIGH_SPEED' : 'LOW_SPEED', dutyResolution: 13, freqHz: 5000 },
+    { id: uid(), projectId, timerIdx: 1, speedMode: 'LOW_SPEED', dutyResolution: 10, freqHz: 20000 },
+  ]).run();
+
+  const fallbackLedcPin =
+    profile.pins.find((p) => !p.inputOnly && !p.flashPsram && !p.strapping && !p.usbJtag)?.gpio ??
+    profile.pins[0]?.gpio ??
+    0;
+  const ledcPin = board.defaultPins.find((p) => p.peripheral === 'LEDC')?.gpioNum ?? fallbackLedcPin;
+  db.insert(schema.ledcChannels).values([
+    { id: uid(), projectId, channelIdx: 0, timerIdx: 0, gpioNum: ledcPin, defaultDuty: 4096, hpoint: 0 },
+  ]).run();
+
+  // ADC Config
+  const adcPinDef = profile.pins.find((p) => p.adc?.unit === 'ADC1');
+  if (adcPinDef?.adc) {
+    db.insert(schema.adcConfigs).values([
+      {
+        id: uid(),
+        projectId,
+        unit: 'ADC1',
+        channel: adcPinDef.adc.channel,
+        gpioNum: adcPinDef.gpio,
+        attenuation: '12dB',
+        bitWidth: 12,
+        enableCali: true,
+      },
+    ]).run();
+  }
+
+  // Sleep Config using only wake-up sources supported by this chip
+  const defaultWakeSources = ['timer'];
+  if (profile.features.supportsExt0) {
+    defaultWakeSources.push('ext0');
+  } else if (profile.features.supportsGpioDeepSleepWakeup) {
+    defaultWakeSources.push('gpio_wakeup');
+  }
+  db.insert(schema.sleepConfigs).values({
+    id: uid(),
+    projectId,
+    mode: 'deep',
+    wakeupSourcesJson: JSON.stringify(defaultWakeSources),
+    batteryMah: 2500,
+    activeCurrentMa: 120,
+    sleepCurrentUa: 10,
+    activeMs: 250,
+    sleepMs: 59750,
+  }).run();
+
+  // Kconfig overrides — real ESP-IDF v5 Kconfig symbols only
+  const kconfigs = profile.wireless.internalRadio
+    ? [
+        { key: 'CONFIG_ESP_WIFI_ENABLED', value: 'y', category: 'wireless' },
+        { key: 'CONFIG_ESP_WIFI_SOFTAP_SUPPORT', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_ESP_WIFI_ESPNOW', value: 'y', category: 'wireless' },
+        { key: 'CONFIG_BT_ENABLED', value: 'y', category: 'wireless' },
+        { key: 'CONFIG_BT_NIMBLE_ENABLED', value: 'y', category: 'wireless' },
+        { key: 'CONFIG_BT_BLUEDROID_ENABLED', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_LWIP_MAX_SOCKETS', value: '10', category: 'lwip' },
+        { key: 'CONFIG_LWIP_TCP_SND_BUF_DEFAULT', value: '5760', category: 'lwip' },
+        { key: 'CONFIG_LWIP_TCP_WND_DEFAULT', value: '5760', category: 'lwip' },
+        { key: 'CONFIG_FREERTOS_HZ', value: '1000', category: 'system' },
+        { key: 'CONFIG_FREERTOS_UNICORE', value: profile.cores === 1 ? 'y' : 'n', category: 'system' },
+        { key: 'CONFIG_PM_ENABLE', value: 'y', category: 'power' },
+        { key: 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', value: 'y', category: 'power' },
+        ...(profile.wireless.ieee802154
+          ? [{ key: 'CONFIG_IEEE802154_ENABLED', value: 'y', category: 'wireless' }]
+          : []),
+      ]
+    : [
+        { key: 'CONFIG_ESP_WIFI_ENABLED', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_ESP_WIFI_ESPNOW', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_BT_ENABLED', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_BT_NIMBLE_ENABLED', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_BT_BLUEDROID_ENABLED', value: 'n', category: 'wireless' },
+        { key: 'CONFIG_ESP_HOSTED_ENABLED', value: 'y', category: 'wireless' },
+        { key: 'CONFIG_ESP_HOSTED_SDIO_SUPPORT', value: 'y', category: 'wireless' },
+        { key: 'CONFIG_LWIP_MAX_SOCKETS', value: '16', category: 'lwip' },
+        { key: 'CONFIG_FREERTOS_HZ', value: '1000', category: 'system' },
+        { key: 'CONFIG_FREERTOS_UNICORE', value: profile.cores === 1 ? 'y' : 'n', category: 'system' },
+        { key: 'CONFIG_PM_ENABLE', value: 'y', category: 'power' },
+        { key: 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', value: 'y', category: 'power' },
+      ];
+
+  for (const kc of kconfigs) {
+    db.insert(schema.kconfigOverrides).values({ id: uid(), projectId, ...kc }).run();
+  }
+
+  // Managed Components
+  const defaultComponents = profile.wireless.internalRadio
+    ? [
+        { registryName: 'espressif/led_strip', versionConstraint: '^2.5.4' },
+        { registryName: 'espressif/cjson', versionConstraint: '^1.7.17' },
+      ]
+    : [
+        { registryName: 'espressif/esp_hosted', versionConstraint: '^1.2.0' },
+        { registryName: 'espressif/esp_wifi_remote', versionConstraint: '^0.6.0' },
+      ];
+  for (const c of defaultComponents) {
+    db.insert(schema.managedComponents).values({ id: uid(), projectId, ...c }).run();
+  }
+
+  logger.info('db', 'Seeded new project', { projectId, name: safeName, chipTarget, board: board.id, defaultRcSlow });
+  return projectId;
+}
+
+export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, boardPresetId?: string) {
+  const profile = getChipProfile(newTarget);
+  const board = profile.boards.find((b) => b.id === boardPresetId) || profile.boards[0];
+  const now = new Date().toISOString();
+
+  db.update(schema.projects)
+    .set({
+      chipTarget: newTarget,
+      boardPreset: board.id,
+      flashSizeMb: board.flashSizeMb,
+      psramMode: board.psramMode,
+      updatedAt: now,
+    })
+    .where(eq(schema.projects.id, projectId))
+    .run();
+
+  // Replace pin assignments with target board defaults
+  db.delete(schema.pinAssignments).where(eq(schema.pinAssignments.projectId, projectId)).run();
+  for (const p of board.defaultPins) {
+    db.insert(schema.pinAssignments).values({ id: uid(), projectId, ...p }).run();
+  }
+
+  // Lock FreeRTOS tasks to Core 0 on single-core chips
+  if (profile.cores === 1) {
+    db.update(schema.rtosTasks)
+      .set({ coreAffinity: 0 })
+      .where(eq(schema.rtosTasks.projectId, projectId))
+      .run();
+  }
+
+  // Update clock config limits & root oscillators
+  const existingClock = db.select().from(schema.clockConfigs).where(eq(schema.clockConfigs.projectId, projectId)).get();
+  const nextRtcFast = profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M';
+  const nextRtcSlow =
+    existingClock?.rtcSlowSrc === 'XTAL_32K'
+      ? 'XTAL_32K'
+      : profile.rcSlowKhz === 150
+      ? 'RC_SLOW_150K'
+      : 'RC_SLOW_136K';
+  const nextFlashFreq =
+    existingClock && profile.flashFreqOptionsMhz.includes(existingClock.flashFreqMhz)
+      ? existingClock.flashFreqMhz
+      : 80;
+  db.update(schema.clockConfigs)
+    .set({
+      xtalMhz: profile.defaultXtalMhz,
+      cpuFreqMhz: profile.maxCpuFreqMhz,
+      apbFreqMhz: profile.apbFreqMhz,
+      rtcFastSrc: nextRtcFast,
+      rtcSlowSrc: nextRtcSlow,
+      flashFreqMhz: nextFlashFreq,
+      flashMode: newTarget === 'esp32p4' ? 'qio' : 'dio',
+    })
+    .where(eq(schema.clockConfigs.projectId, projectId))
+    .run();
+
+  // Trim or remove DMA channels incompatible with new target
+  const currentDma = db.select().from(schema.dmaChannels).where(eq(schema.dmaChannels.projectId, projectId)).all();
+  for (const ch of currentDma) {
+    if (ch.channelIdx >= profile.dma.totalChannels || !profile.dma.peripherals.includes(ch.peripheral)) {
+      db.delete(schema.dmaChannels).where(eq(schema.dmaChannels.id, ch.id)).run();
+    }
+  }
+
+  // Reconcile LEDC timers speedMode & channel GPIOs
+  const currentTimers = db.select().from(schema.ledcTimers).where(eq(schema.ledcTimers.projectId, projectId)).all();
+  for (const t of currentTimers) {
+    if (!profile.features.ledcHighSpeed && t.speedMode === 'HIGH_SPEED') {
+      db.update(schema.ledcTimers).set({ speedMode: 'LOW_SPEED' }).where(eq(schema.ledcTimers.id, t.id)).run();
+    }
+  }
+  const currentLedcCh = db.select().from(schema.ledcChannels).where(eq(schema.ledcChannels.projectId, projectId)).all();
+  const validOutPins = new Set(profile.pins.filter((p) => !p.inputOnly).map((p) => p.gpio));
+  const fallbackLedcGpio =
+    board.defaultPins.find((p) => p.peripheral === 'LEDC')?.gpioNum ??
+    profile.pins.find((p) => !p.inputOnly && !p.flashPsram && !p.strapping && !p.usbJtag)?.gpio ??
+    profile.pins[0]?.gpio ??
+    0;
+  for (const ch of currentLedcCh) {
+    if (ch.channelIdx >= profile.features.ledcChannels) {
+      db.delete(schema.ledcChannels).where(eq(schema.ledcChannels.id, ch.id)).run();
+    } else if (!validOutPins.has(ch.gpioNum)) {
+      db.update(schema.ledcChannels).set({ gpioNum: fallbackLedcGpio }).where(eq(schema.ledcChannels.id, ch.id)).run();
+    }
+  }
+
+  // Update ADC unit pins
+  db.delete(schema.adcConfigs).where(eq(schema.adcConfigs.projectId, projectId)).run();
+  const adcPinDef = profile.pins.find((p) => p.adc?.unit === 'ADC1');
+  if (adcPinDef?.adc) {
+    db.insert(schema.adcConfigs).values({
+      id: uid(),
+      projectId,
+      unit: 'ADC1',
+      channel: adcPinDef.adc.channel,
+      gpioNum: adcPinDef.gpio,
+      attenuation: '12dB',
+      bitWidth: 12,
+      enableCali: true,
+    }).run();
+  }
+
+  // Reconcile Sleep wake-up sources for target silicon
+  const existingSleep = db.select().from(schema.sleepConfigs).where(eq(schema.sleepConfigs.projectId, projectId)).get();
+  if (existingSleep) {
+    let sources: string[] = ['timer'];
+    try {
+      const parsed = JSON.parse(existingSleep.wakeupSourcesJson);
+      if (Array.isArray(parsed)) sources = parsed.filter((s) => typeof s === 'string');
+    } catch {
+      sources = ['timer'];
+    }
+    const filtered = sources.filter((s) => {
+      if (s === 'timer') return true;
+      if (s === 'ext0') return profile.features.supportsExt0;
+      if (s === 'ext1') return profile.features.supportsExt1;
+      if (s === 'gpio_wakeup') return profile.features.supportsGpioDeepSleepWakeup;
+      if (s === 'touch') return profile.features.touch;
+      if (s === 'ulp') return profile.features.supportsUlp;
+      return false;
+    });
+    if (filtered.length === 0) filtered.push('timer');
+    db.update(schema.sleepConfigs)
+      .set({ wakeupSourcesJson: JSON.stringify(filtered) })
+      .where(eq(schema.sleepConfigs.id, existingSleep.id))
+      .run();
+  }
+
+  // Update partitions if flash size shrinks or OTA lacks otadata
+  const currentParts = db.select().from(schema.partitions).where(eq(schema.partitions.projectId, projectId)).all();
+  const usedBytes = currentParts.reduce((s, p) => s + p.sizeBytes, 0);
+  const hasOtaApp = currentParts.some((p) => p.type === 'app' && p.subtype.startsWith('ota_'));
+  const hasOtaData = currentParts.some((p) => p.type === 'data' && p.subtype === 'ota');
+  if (usedBytes > board.flashSizeMb * 1024 * 1024 || (hasOtaApp && !hasOtaData)) {
+    db.delete(schema.partitions).where(eq(schema.partitions.projectId, projectId)).run();
+    for (const part of buildDefaultPartitions(projectId, board.flashSizeMb)) {
+      db.insert(schema.partitions).values(part).run();
+    }
+  }
+
+  // Adapt Kconfig overrides accurately for the new chip target
+  const overrides = db.select().from(schema.kconfigOverrides).where(eq(schema.kconfigOverrides.projectId, projectId)).all();
+  const upsertKc = (key: string, value: string, category: string) => {
+    const found = overrides.find((o) => o.key === key);
+    if (found) {
+      db.update(schema.kconfigOverrides).set({ value, category }).where(eq(schema.kconfigOverrides.id, found.id)).run();
+    } else {
+      db.insert(schema.kconfigOverrides).values({ id: uid(), projectId, key, value, category }).run();
+    }
+  };
+
+  upsertKc('CONFIG_FREERTOS_UNICORE', profile.cores === 1 ? 'y' : 'n', 'system');
+  upsertKc('CONFIG_IEEE802154_ENABLED', profile.wireless.ieee802154 ? 'y' : 'n', 'wireless');
+
+  if (!profile.wireless.internalRadio) {
+    upsertKc('CONFIG_ESP_WIFI_ENABLED', 'n', 'wireless');
+    upsertKc('CONFIG_ESP_WIFI_ESPNOW', 'n', 'wireless');
+    upsertKc('CONFIG_BT_ENABLED', 'n', 'wireless');
+    upsertKc('CONFIG_BT_NIMBLE_ENABLED', 'n', 'wireless');
+    upsertKc('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
+    upsertKc('CONFIG_ESP_HOSTED_ENABLED', 'y', 'wireless');
+    upsertKc('CONFIG_ESP_HOSTED_SDIO_SUPPORT', 'y', 'wireless');
+  } else {
+    upsertKc('CONFIG_ESP_HOSTED_ENABLED', 'n', 'wireless');
+    upsertKc('CONFIG_ESP_HOSTED_SDIO_SUPPORT', 'n', 'wireless');
+    if (overrides.find((o) => o.key === 'CONFIG_ESP_WIFI_ENABLED')?.value !== 'y') {
+      upsertKc('CONFIG_ESP_WIFI_ENABLED', 'y', 'wireless');
+    }
+  }
+
+  // Reconcile ESP-Hosted managed components
+  const comps = db.select().from(schema.managedComponents).where(eq(schema.managedComponents.projectId, projectId)).all();
+  if (!profile.wireless.internalRadio) {
+    if (!comps.some((c) => c.registryName === 'espressif/esp_hosted')) {
+      db.insert(schema.managedComponents).values({ id: uid(), projectId, registryName: 'espressif/esp_hosted', versionConstraint: '^1.2.0' }).run();
+    }
+    if (!comps.some((c) => c.registryName === 'espressif/esp_wifi_remote')) {
+      db.insert(schema.managedComponents).values({ id: uid(), projectId, registryName: 'espressif/esp_wifi_remote', versionConstraint: '^0.6.0' }).run();
+    }
+  } else {
+    for (const c of comps) {
+      if (c.registryName === 'espressif/esp_hosted' || c.registryName === 'espressif/esp_wifi_remote') {
+        db.delete(schema.managedComponents).where(eq(schema.managedComponents.id, c.id)).run();
+      }
+    }
+  }
+
+  logger.info('db', 'Switched project chip target & reconciled peripherals', {
+    projectId,
+    newTarget,
+    board: board.id,
+    cores: profile.cores,
+  });
+}

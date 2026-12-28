@@ -1,0 +1,6 @@
+{
+  "name": "ESP32-CubeMX Studio",
+  "description": "Local-first STM32CubeMX-inspired visual configurator and project orchestrator for multi-target ESP-IDF development (ESP32, S3, C3, C6, C5, P4).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

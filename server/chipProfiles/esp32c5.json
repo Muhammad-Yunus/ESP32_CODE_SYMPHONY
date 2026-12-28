@@ -1,0 +1,544 @@
+{
+  "id": "esp32c5",
+  "displayName": "ESP32-C5 (Dual-Band Wi-Fi 6)",
+  "shortName": "ESP32-C5",
+  "architecture": "Single-Core HP RISC-V + LP Core",
+  "cores": 1,
+  "hasLpCore": true,
+  "lpCoreDesc": "Low-Power RV32IMAC RISC-V core (up to 20 MHz) for ultra-low-power sensing",
+  "maxCpuFreqMhz": 240,
+  "cpuFreqOptions": [
+    80,
+    160,
+    240
+  ],
+  "xtalOptionsMhz": [
+    40,
+    48
+  ],
+  "defaultXtalMhz": 48,
+  "apbFreqMhz": 80,
+  "pllFreqMhz": 480,
+  "pllLabel": "SPLL 480 MHz",
+  "rcFastMhz": 17.5,
+  "rcSlowKhz": 136,
+  "flashFreqOptionsMhz": [
+    40,
+    80
+  ],
+  "recommendedIdfMinVersion": ">=5.5.0",
+  "adcCaliScheme": "curve_fitting",
+  "internalDramKb": 384,
+  "internalDramDmaKb": 192,
+  "supportsPsram": true,
+  "psramModes": [
+    "none",
+    "quad"
+  ],
+  "flashSizeOptionsMb": [
+    4,
+    8,
+    16
+  ],
+  "dma": {
+    "type": "gdma",
+    "label": "GDMA (3 TX / 3 RX Channels)",
+    "totalChannels": 3,
+    "peripherals": [
+      "SPI2",
+      "I2S0",
+      "UHCI0",
+      "ADC",
+      "PARLIO",
+      "AES",
+      "SHA"
+    ],
+    "note": "3-channel GDMA shared across dual-band Wi-Fi 6 peripherals and PARLIO."
+  },
+  "wireless": {
+    "internalRadio": true,
+    "wifiGen": "wifi6_dual",
+    "bluetooth": "ble5",
+    "ieee802154": true,
+    "espHostedSupported": false,
+    "summary": "Dual-Band Wi-Fi 6 (2.4 & 5 GHz) + BLE 5.0 + IEEE 802.15.4 (Thread / Zigbee)"
+  },
+  "features": {
+    "touch": false,
+    "dac": false,
+    "usbOtg": false,
+    "usbSerialJtag": true,
+    "lcdCam": false,
+    "mipiCsi": false,
+    "mipiDsi": false,
+    "usb2Hs": false,
+    "ethernetMac": false,
+    "h264Ppa": false,
+    "rmtChannels": 4,
+    "pcntUnits": 4,
+    "ledcTimers": 4,
+    "ledcChannels": 6,
+    "ledcHighSpeed": false,
+    "supportsExt0": false,
+    "supportsExt1": false,
+    "supportsGpioDeepSleepWakeup": true,
+    "supportsUlp": true
+  },
+  "defaultTaskCores": [
+    0
+  ],
+  "defaultBoardPreset": "ESP32-C5-DevKitC-1",
+  "boards": [
+    {
+      "id": "ESP32-C5-DevKitC-1",
+      "name": "ESP32-C5-DevKitC-1",
+      "chipTarget": "esp32c5",
+      "module": "ESP32-C5-WROOM-1",
+      "flashSizeMb": 8,
+      "psramMode": "quad",
+      "psramSizeMb": 4,
+      "description": "Dual-band 2.4/5 GHz Wi-Fi 6 + Thread/Zigbee RISC-V evaluation board",
+      "defaultPins": [
+        {
+          "gpioNum": 11,
+          "peripheral": "UART0",
+          "signal": "UART0_TXD",
+          "ioMode": "output",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 12,
+          "peripheral": "UART0",
+          "signal": "UART0_RXD",
+          "ioMode": "input",
+          "pullMode": "pullup",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 2,
+          "peripheral": "I2C0",
+          "signal": "I2C0_SDA",
+          "ioMode": "open_drain",
+          "pullMode": "pullup",
+          "driveStrength": 2,
+          "isRtcWakeup": true
+        },
+        {
+          "gpioNum": 3,
+          "peripheral": "I2C0",
+          "signal": "I2C0_SCL",
+          "ioMode": "open_drain",
+          "pullMode": "pullup",
+          "driveStrength": 2,
+          "isRtcWakeup": true
+        },
+        {
+          "gpioNum": 1,
+          "peripheral": "ADC1",
+          "signal": "ADC1_CH0",
+          "ioMode": "analog",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": true
+        },
+        {
+          "gpioNum": 6,
+          "peripheral": "SPI2",
+          "signal": "SPI2_SCK",
+          "ioMode": "output",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 7,
+          "peripheral": "SPI2",
+          "signal": "SPI2_MOSI",
+          "ioMode": "output",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        }
+      ]
+    }
+  ],
+  "pins": [
+    {
+      "gpio": 0,
+      "label": "GPIO0",
+      "side": "left",
+      "order": 1,
+      "rtcIo": true,
+      "functions": [
+        "GPIO",
+        "LP_GPIO0",
+        "XTAL_32K_P"
+      ]
+    },
+    {
+      "gpio": 1,
+      "label": "GPIO1",
+      "side": "left",
+      "order": 2,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 0
+      },
+      "functions": [
+        "GPIO",
+        "LP_GPIO1",
+        "ADC1_CH0"
+      ]
+    },
+    {
+      "gpio": 2,
+      "label": "GPIO2",
+      "side": "left",
+      "order": 3,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 1
+      },
+      "functions": [
+        "GPIO",
+        "LP_I2C_SDA",
+        "I2C0_SDA",
+        "ADC1_CH1"
+      ]
+    },
+    {
+      "gpio": 3,
+      "label": "GPIO3",
+      "side": "left",
+      "order": 4,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 2
+      },
+      "functions": [
+        "GPIO",
+        "LP_I2C_SCL",
+        "I2C0_SCL",
+        "ADC1_CH2"
+      ]
+    },
+    {
+      "gpio": 4,
+      "label": "GPIO4",
+      "side": "left",
+      "order": 5,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 3
+      },
+      "functions": [
+        "GPIO",
+        "ADC1_CH3",
+        "LEDC_PWM0"
+      ]
+    },
+    {
+      "gpio": 5,
+      "label": "GPIO5",
+      "side": "left",
+      "order": 6,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 4
+      },
+      "functions": [
+        "GPIO",
+        "ADC1_CH4",
+        "LEDC_PWM1"
+      ]
+    },
+    {
+      "gpio": 6,
+      "label": "GPIO6",
+      "side": "left",
+      "order": 7,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 5
+      },
+      "functions": [
+        "GPIO",
+        "SPI2_SCK",
+        "ADC1_CH5"
+      ]
+    },
+    {
+      "gpio": 7,
+      "label": "GPIO7",
+      "side": "left",
+      "order": 8,
+      "strapping": true,
+      "strappingNote": "ROM boot message strapping pin",
+      "functions": [
+        "GPIO",
+        "SPI2_MOSI",
+        "MTDO"
+      ]
+    },
+    {
+      "gpio": 11,
+      "label": "GPIO11",
+      "side": "right",
+      "order": 1,
+      "functions": [
+        "GPIO",
+        "UART0_TXD"
+      ]
+    },
+    {
+      "gpio": 12,
+      "label": "GPIO12",
+      "side": "right",
+      "order": 2,
+      "functions": [
+        "GPIO",
+        "UART0_RXD"
+      ]
+    },
+    {
+      "gpio": 13,
+      "label": "GPIO13",
+      "side": "right",
+      "order": 3,
+      "usbJtag": true,
+      "functions": [
+        "GPIO",
+        "USB_D-"
+      ]
+    },
+    {
+      "gpio": 14,
+      "label": "GPIO14",
+      "side": "right",
+      "order": 4,
+      "usbJtag": true,
+      "functions": [
+        "GPIO",
+        "USB_D+"
+      ]
+    },
+    {
+      "gpio": 23,
+      "label": "GPIO23",
+      "side": "right",
+      "order": 5,
+      "strapping": true,
+      "strappingNote": "JTAG source strapping pin",
+      "functions": [
+        "GPIO",
+        "JTAG_SEL",
+        "RMT_TX0"
+      ]
+    },
+    {
+      "gpio": 24,
+      "label": "GPIO24",
+      "side": "right",
+      "order": 6,
+      "strapping": true,
+      "strappingNote": "SDIO/Flash voltage strapping pin",
+      "functions": [
+        "GPIO",
+        "SPI2_CS"
+      ]
+    },
+    {
+      "gpio": 27,
+      "label": "GPIO27",
+      "side": "right",
+      "order": 7,
+      "strapping": true,
+      "strappingNote": "BOOT mode selector (pull LOW to flash)",
+      "functions": [
+        "GPIO",
+        "BOOT"
+      ]
+    },
+    {
+      "gpio": 28,
+      "label": "GPIO28",
+      "side": "right",
+      "order": 8,
+      "strapping": true,
+      "strappingNote": "Download mode strapping pin",
+      "functions": [
+        "GPIO",
+        "RGB_LED"
+      ]
+    }
+  ],
+  "peripheralTree": [
+    {
+      "category": "System Core & LP",
+      "items": [
+        {
+          "id": "GPIO",
+          "label": "HP GPIO Matrix",
+          "color": "green",
+          "supported": true
+        },
+        {
+          "id": "RTC",
+          "label": "LP Core & LP IO (0–6)",
+          "color": "orange",
+          "supported": true
+        },
+        {
+          "id": "GDMA",
+          "label": "GDMA Crossbar (3+3ch)",
+          "color": "yellow",
+          "supported": true
+        },
+        {
+          "id": "SYS",
+          "label": "Strapping / Boot",
+          "color": "pink",
+          "supported": true
+        }
+      ]
+    },
+    {
+      "category": "Connectivity & Bus",
+      "items": [
+        {
+          "id": "UART0",
+          "label": "UART0 (Console)",
+          "color": "green",
+          "supported": true
+        },
+        {
+          "id": "UART1",
+          "label": "UART1",
+          "color": "green",
+          "supported": true
+        },
+        {
+          "id": "LP_UART",
+          "label": "LP_UART (Low-Power)",
+          "color": "orange",
+          "supported": true
+        },
+        {
+          "id": "I2C0",
+          "label": "I2C0 Master/Slave",
+          "color": "yellow",
+          "supported": true
+        },
+        {
+          "id": "LP_I2C",
+          "label": "LP_I2C (Low-Power)",
+          "color": "orange",
+          "supported": true
+        },
+        {
+          "id": "SPI2",
+          "label": "SPI2 (FSPI)",
+          "color": "pink",
+          "supported": true
+        },
+        {
+          "id": "I2S0",
+          "label": "I2S0 Audio",
+          "color": "purple",
+          "supported": true
+        },
+        {
+          "id": "TWAI",
+          "label": "TWAI (CAN 2.0)",
+          "color": "blue",
+          "supported": true
+        },
+        {
+          "id": "USB",
+          "label": "USB-Serial-JTAG",
+          "color": "purple",
+          "supported": true
+        }
+      ]
+    },
+    {
+      "category": "Wireless",
+      "items": [
+        {
+          "id": "WIFI",
+          "label": "Wi-Fi 6 (2.4 & 5 GHz)",
+          "color": "blue",
+          "supported": true
+        },
+        {
+          "id": "BT",
+          "label": "Bluetooth 5.3 (LE)",
+          "color": "purple",
+          "supported": true
+        },
+        {
+          "id": "IEEE802154",
+          "label": "802.15.4 Thread/Zigbee",
+          "color": "yellow",
+          "supported": true
+        }
+      ]
+    },
+    {
+      "category": "Analog & Timers",
+      "items": [
+        {
+          "id": "ADC1",
+          "label": "ADC1 (CH0–CH5)",
+          "color": "blue",
+          "supported": true
+        },
+        {
+          "id": "TEMP",
+          "label": "Temp Sensor (Internal)",
+          "color": "orange",
+          "supported": true
+        },
+        {
+          "id": "LEDC",
+          "label": "LEDC PWM (6ch LS)",
+          "color": "orange",
+          "supported": true
+        },
+        {
+          "id": "MCPWM",
+          "label": "MCPWM Motor Control",
+          "color": "pink",
+          "supported": true
+        },
+        {
+          "id": "RMT",
+          "label": "RMT (2 TX / 2 RX)",
+          "color": "green",
+          "supported": true
+        },
+        {
+          "id": "PCNT",
+          "label": "PCNT Pulse Counter (4u)",
+          "color": "yellow",
+          "supported": true
+        },
+        {
+          "id": "GPTIMER",
+          "label": "GPTimer (2x 54-bit)",
+          "color": "blue",
+          "supported": true
+        }
+      ]
+    }
+  ]
+}

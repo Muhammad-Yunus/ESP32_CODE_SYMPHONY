@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: "Outfit", system-ui, -apple-system, sans-serif;
+    background-color: #dcf7fb;
+    background-image: radial-gradient(rgba(15, 23, 42, 0.16) 1.25px, transparent 1.25px);
+    background-size: 18px 18px;
+    color: #000000;
+    margin: 0;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.nb-card {
+  background-color: #ffffff;
+  border: 2.5px solid #000000;
+  border-radius: 12px;
+  box-shadow: 4px 4px 0px #000000;
+}
+
+.nb-card-sm {
+  background-color: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 8px;
+  box-shadow: 3px 3px 0px #000000;
+}
+
+.nb-btn {
+  border: 2px solid #000000;
+  border-radius: 8px;
+  box-shadow: 2.5px 2.5px 0px #000000;
+  font-weight: 700;
+  transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nb-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 3.5px 3.5px 0px #000000;
+}
+
+.nb-btn:active:not(:disabled) {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: 1px 1px 0px #000000;
+}
+
+.nb-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.nb-pill {
+  border: 2px solid #000000;
+  border-radius: 9999px;
+  font-weight: 700;
+}
+
+.nb-input, .nb-select {
+  border: 2px solid #000000;
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: #000000;
+  padding: 0.45rem 0.65rem;
+  font-weight: 600;
+  outline: none;
+  transition: box-shadow 0.12s ease;
+}
+
+.nb-input:focus, .nb-select:focus {
+  box-shadow: 3px 3px 0px #000000;
+}
+
+.nb-grid-surface {
+  background-color: #f8fdff;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.11) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.nb-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #f1f5f9,
+    #f1f5f9 8px,
+    #e2e8f0 8px,
+    #e2e8f0 16px
+  );
+}
