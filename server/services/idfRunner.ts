@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execFileSync, spawn, type ChildProcess } from 'child_process';
-import { DEFAULT_WORKSPACE_ROOT, db, uid } from '../db/index.ts';
+import { DEFAULT_WORKSPACE_ROOT, db, normalizePortableWorkspacePath, uid } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 import { isValidChipTarget } from '../chipProfiles/index.ts';
 import { logger } from './logger.ts';
@@ -12,16 +12,18 @@ const GCC_ERROR_REGEX = /^([^:\n]+):(\d+):(\d+):\s*(error|warning|note):\s*(.+)$
 
 let activeChild: ChildProcess | null = null;
 
-export function resolveSafeWorkspacePath(requestedPath: string): string {
-  const expanded = requestedPath.startsWith('~/')
-    ? path.join(path.dirname(DEFAULT_WORKSPACE_ROOT), requestedPath.slice(2))
-    : requestedPath;
-  const resolved = path.resolve(expanded);
-  const baseWithSep = DEFAULT_WORKSPACE_ROOT.endsWith(path.sep)
-    ? DEFAULT_WORKSPACE_ROOT
-    : DEFAULT_WORKSPACE_ROOT + path.sep;
+function isInsideWorkspaceRoot(candidate: string, root: string): boolean {
+  const normCandidate = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+  const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+  const baseWithSep = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+  return normCandidate === normRoot || normCandidate.startsWith(baseWithSep);
+}
 
-  if (resolved !== DEFAULT_WORKSPACE_ROOT && !resolved.startsWith(baseWithSep)) {
+export function resolveSafeWorkspacePath(requestedPath: string): string {
+  const normalized = normalizePortableWorkspacePath(requestedPath);
+  const resolved = path.resolve(normalized);
+
+  if (!isInsideWorkspaceRoot(resolved, DEFAULT_WORKSPACE_ROOT)) {
     throw new Error(`Workspace path must remain inside ${DEFAULT_WORKSPACE_ROOT}`);
   }
   return resolved;

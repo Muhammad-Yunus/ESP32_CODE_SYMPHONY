@@ -18,6 +18,38 @@ export const DEFAULT_WORKSPACE_ROOT = path.resolve(
   process.env.ESP32_WORKSPACE_ROOT || path.join(os.homedir(), 'esp32-workspaces')
 );
 
+/**
+ * Re-anchors foreign-OS workspace paths (e.g. a SQLite DB seeded on Linux
+ * `/home/appuser/esp32-workspaces/proj` opened on Windows `C:\Users\Asus\esp32-workspaces`).
+ * Preserves strict safety by only matching `/esp32-workspaces/<safe-subpath>` without `..`.
+ */
+export function normalizePortableWorkspacePath(requestedPath: string): string {
+  const trimmed = requestedPath.trim();
+  if (!trimmed) return trimmed;
+
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(path.dirname(DEFAULT_WORKSPACE_ROOT), trimmed.slice(2));
+  }
+
+  const posix = trimmed.replace(/\\/g, '/');
+  const isForeignAbs =
+    (process.platform === 'win32' && posix.startsWith('/') && !posix.startsWith('//')) ||
+    (process.platform !== 'win32' && /^[a-zA-Z]:\//.test(posix));
+
+  if (isForeignAbs) {
+    const marker = '/esp32-workspaces/';
+    const idx = posix.toLowerCase().lastIndexOf(marker);
+    if (idx >= 0) {
+      const rel = posix.slice(idx + marker.length).replace(/^\/+/, '');
+      if (rel && !rel.split('/').some((seg) => seg === '..' || seg === '')) {
+        return path.join(DEFAULT_WORKSPACE_ROOT, ...rel.split('/'));
+      }
+    }
+  }
+
+  return trimmed;
+}
+
 const sqlite = new Database(DB_PATH);
 sqlite.pragma('journal_mode = WAL');
 sqlite.pragma('foreign_keys = ON');
@@ -163,6 +195,22 @@ export function initDatabase() {
   const existing = db.select().from(schema.projects).all();
   if (existing.length === 0) {
     seedDefaultProject('esp32s3', 'esp32s3_smart_node', 'ESP32-S3-DevKitC-1');
+  } else {
+    // Re-anchor any foreign-OS workspace paths saved in app.sqlite (e.g. Linux DB opened on Windows)
+    for (const proj of existing) {
+      const normalized = normalizePortableWorkspacePath(proj.workspacePath);
+      if (normalized !== proj.workspacePath) {
+        db.update(schema.projects)
+          .set({ workspacePath: normalized })
+          .where(eq(schema.projects.id, proj.id))
+          .run();
+        logger.info('db', 'Re-anchored foreign-OS workspacePath to current host', {
+          projectId: proj.id,
+          from: proj.workspacePath,
+          to: normalized,
+        });
+      }
+    }
   }
 }
 
