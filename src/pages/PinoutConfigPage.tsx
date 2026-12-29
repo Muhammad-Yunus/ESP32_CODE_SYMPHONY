@@ -132,6 +132,13 @@ const PERIPH_DRIVER_KEYS: Record<string, string[]> = {
   ADC2: ['CONFIG_ADC_ONESHOT_CTRL_FUNC_IN_IRAM'],
 };
 
+const SHARED_DRIVER_FAMILIES: Array<{ family: string; members: string[] }> = [
+  { family: 'UART', members: ['UART0', 'UART1', 'UART2', 'LP_UART'] },
+  { family: 'I2C', members: ['I2C0', 'I2C1', 'LP_I2C'] },
+  { family: 'SPI', members: ['SPI2', 'SPI3'] },
+  { family: 'ADC', members: ['ADC1', 'ADC2'] },
+];
+
 const REGISTRY_CATALOG = [
   { name: 'espressif/led_strip', version: '^3.0.0', desc: 'RMT/SPI addressable WS2812 LED driver' },
   { name: 'espressif/cjson', version: '^1.7.19', desc: 'Lightweight JSON parser/encoder' },
@@ -266,6 +273,16 @@ export function PinoutConfigPage(props: PinoutConfigPageProps) {
         periphIds: ['RTC'],
         kconfigSectionId: 'power_pm',
       },
+      {
+        id: 'DRIVERS_KCONFIG',
+        label: 'Hardware Drivers (IRAM / ISR)',
+        badge: modCountForItems(getSectionItems('drivers')) > 0 ? `${modCountForItems(getSectionItems('drivers'))}*` : undefined,
+        active: modCountForItems(getSectionItems('drivers')) > 0,
+        color: 'orange',
+        kind: 'kconfig_section',
+        kconfigSectionId: 'drivers',
+        searchKeywords: 'driver iram isr safe uart i2c spi rmt twai ledc gpio gptimer adc',
+      },
     ];
 
     const analogNodes: TreeNode[] = [];
@@ -317,12 +334,11 @@ export function PinoutConfigPage(props: PinoutConfigPageProps) {
       const pItem = allPeriphItems.find((i) => i.id === id);
       if (pItem) {
         const drvKeys = PERIPH_DRIVER_KEYS[id];
-        const drvMod = drvKeys ? modCountForItems(getItemsByKeys(drvKeys)) : 0;
         timerNodes.push({
           id: pItem.id,
           label: pItem.label,
-          badge: pinBadge([pItem.id]) || (drvMod > 0 ? `${drvMod}*` : undefined),
-          active: pinCountFor([pItem.id]) > 0 || drvMod > 0,
+          badge: pinBadge([pItem.id]),
+          active: pinCountFor([pItem.id]) > 0,
           color: pItem.color,
           kind: 'periph',
           periphId: pItem.id,
@@ -344,12 +360,11 @@ export function PinoutConfigPage(props: PinoutConfigPageProps) {
       const pItem = allPeriphItems.find((i) => i.id === id);
       if (pItem) {
         const drvKeys = PERIPH_DRIVER_KEYS[id];
-        const drvMod = drvKeys ? modCountForItems(getItemsByKeys(drvKeys)) : 0;
         connNodes.push({
           id: pItem.id,
           label: pItem.label,
-          badge: pinBadge([pItem.id]) || (drvMod > 0 ? `${drvMod}*` : undefined),
-          active: pinCountFor([pItem.id]) > 0 || drvMod > 0,
+          badge: pinBadge([pItem.id]),
+          active: pinCountFor([pItem.id]) > 0,
           color: pItem.color,
           kind: 'periph',
           periphId: pItem.id,
@@ -878,18 +893,37 @@ export function PinoutConfigPage(props: PinoutConfigPageProps) {
             })()}
 
             {/* Per-Peripheral Driver IRAM / ISR Controls */}
-            {selectedNode.kconfigKeys && selectedNode.kconfigKeys.length > 0 && (
-              <KconfigControlList
-                title={`${selectedNode.label} Driver Options (sdkconfig)`}
-                subtitle="ESP-IDF v5 IRAM-safe ISR placement & driver version toggles"
-                accent="bg-[#FB923C]/60"
-                items={getItemsByKeys(selectedNode.kconfigKeys)}
-                state={state}
-                chip={chip}
-                onSetKconfig={onSetKconfig}
-                filterQuery={q}
-              />
-            )}
+            {selectedNode.kconfigKeys && selectedNode.kconfigKeys.length > 0 && (() => {
+              const familyMatch = selectedNode.periphIds?.length
+                ? SHARED_DRIVER_FAMILIES.find((f) =>
+                    selectedNode.periphIds!.some((pid) => f.members.includes(pid))
+                  )
+                : undefined;
+              const chipSiblings = familyMatch
+                ? familyMatch.members.filter((m) => hasPeriph(m))
+                : [];
+              const isShared = chipSiblings.length > 1;
+              return (
+                <KconfigControlList
+                  title={
+                    isShared && familyMatch
+                      ? `Shared ${familyMatch.family} Driver Options (sdkconfig)`
+                      : `${selectedNode.label} Driver Options (sdkconfig)`
+                  }
+                  subtitle={
+                    isShared && familyMatch
+                      ? `Global ESP-IDF option — applies to all ${familyMatch.family} ports on ${chip.shortName} (${chipSiblings.join(', ')}). Does not assign pins or enable individual ports.`
+                      : 'Global ESP-IDF v5 IRAM-safe ISR placement toggle (separate from GPIO pin mapping).'
+                  }
+                  accent="bg-[#FB923C]/60"
+                  items={getItemsByKeys(selectedNode.kconfigKeys)}
+                  state={state}
+                  chip={chip}
+                  onSetKconfig={onSetKconfig}
+                  filterQuery={q}
+                />
+              );
+            })()}
 
             {/* ESP Component Registry Panel */}
             {selectedNode.kind === 'components' && (
