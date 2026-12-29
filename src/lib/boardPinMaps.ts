@@ -238,3 +238,42 @@ export const BOARD_VISUAL_CONFIGS: Record<ChipTarget, BoardVisualConfig> = {
     ],
   },
 };
+
+/**
+ * Board-preset-specific 2D visual overrides (when a chip family has multiple
+ * distinct physical PCBs, such as XIAO ESP32-S3 vs ESP32-S3-DevKitC-1).
+ */
+export const BOARD_PRESET_VISUAL_CONFIGS: Record<string, BoardVisualConfig> = {
+  // Seeed Studio XIAO ESP32-S3 (1024x1024, 7 castellated pads per side: xL=25.69%, xR=74.08%)
+  'XIAO ESP32-S3': {
+    image: '/assets/boards/xiao-esp32-s3.jpeg',
+    aspectClass: 'aspect-square',
+    svgWidth: 1180,
+    svgHeight: 540,
+    imgRect: { x: 340, y: 20, w: 500, h: 500 },
+    pins: [
+      // Left header — strictly top-to-bottom matching real XIAO ESP32-S3 pinout
+      { gpio: 1,  silkscreen: 'D0',  x: 25.69, y: 28.93, side: 'left', calloutY: 22 },
+      { gpio: 2,  silkscreen: 'D1',  x: 25.68, y: 37.04, side: 'left', calloutY: 32 },
+      { gpio: 3,  silkscreen: 'D2',  x: 25.67, y: 45.12, side: 'left', calloutY: 42 },
+      { gpio: 4,  silkscreen: 'D3',  x: 25.70, y: 53.18, side: 'left', calloutY: 52 },
+      { gpio: 5,  silkscreen: 'D4',  x: 25.71, y: 61.27, side: 'left', calloutY: 62 },
+      { gpio: 6,  silkscreen: 'D5',  x: 25.68, y: 69.32, side: 'left', calloutY: 72 },
+      { gpio: 43, silkscreen: 'D6',  x: 25.70, y: 77.37, side: 'left', calloutY: 82 },
+
+      // Right header — top 3 pads are power (5V, GND, 3V3); bottom 4 are GPIOs D10..D7
+      { gpio: 9,  silkscreen: 'D10', x: 74.09, y: 53.29, side: 'right', calloutY: 49 },
+      { gpio: 8,  silkscreen: 'D9',  x: 74.09, y: 61.31, side: 'right', calloutY: 60 },
+      { gpio: 7,  silkscreen: 'D8',  x: 74.09, y: 69.37, side: 'right', calloutY: 71 },
+      { gpio: 44, silkscreen: 'D7',  x: 74.08, y: 77.48, side: 'right', calloutY: 82 },
+    ],
+  },
+};
+
+export function getBoardVisualConfig(chipTarget: ChipTarget, boardPreset?: string): BoardVisualConfig {
+  if (boardPreset && BOARD_PRESET_VISUAL_CONFIGS[boardPreset]) {
+    return BOARD_PRESET_VISUAL_CONFIGS[boardPreset];
+  }
+  return BOARD_VISUAL_CONFIGS[chipTarget] || BOARD_VISUAL_CONFIGS.esp32s3;
+}
+

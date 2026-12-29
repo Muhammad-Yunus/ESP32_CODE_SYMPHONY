@@ -9,7 +9,7 @@ import {
   Trash2,
   Move,
 } from 'lucide-react';
-import { BOARD_VISUAL_CONFIGS } from '../lib/boardPinMaps.ts';
+import { getBoardVisualConfig } from '../lib/boardPinMaps.ts';
 import { routeBoardTraces } from '../lib/pcbTraceRouter.ts';
 import type {
   ChipProfile,
@@ -77,7 +77,7 @@ export function PinoutPage({
   const [selectedGpio, setSelectedGpio] = useState<number>(
     externalSelectedGpio ?? state.pins[0]?.gpioNum ?? chip.pins[0]?.gpio ?? 0
   );
-  const visualCfg = BOARD_VISUAL_CONFIGS[chip.id] || BOARD_VISUAL_CONFIGS.esp32s3;
+  const visualCfg = getBoardVisualConfig(chip.id, state.project.boardPreset);
   const imgFailed = failedImageUrl === visualCfg.image;
 
   const pinCap = chip.pins.find((p) => p.gpio === selectedGpio) || chip.pins[0];

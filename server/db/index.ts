@@ -253,7 +253,20 @@ export function seedDefaultProject(
   const board = profile.boards.find((b) => b.id === boardPresetId) || profile.boards[0];
   const projectId = uid();
   const safeName = name.replace(/[^a-zA-Z0-9_-]/g, '_') || `${chipTarget}_project`;
-  const workspacePath = customWorkspacePath || path.join(DEFAULT_WORKSPACE_ROOT, safeName);
+  let workspacePath = customWorkspacePath || path.join(DEFAULT_WORKSPACE_ROOT, safeName);
+  if (!customWorkspacePath) {
+    const existingPaths = new Set(
+      db
+        .select({ wp: schema.projects.workspacePath })
+        .from(schema.projects)
+        .all()
+        .map((r) => (process.platform === 'win32' ? r.wp.toLowerCase() : r.wp))
+    );
+    let suffix = 2;
+    while (existingPaths.has(process.platform === 'win32' ? workspacePath.toLowerCase() : workspacePath)) {
+      workspacePath = path.join(DEFAULT_WORKSPACE_ROOT, `${safeName}_${suffix++}`);
+    }
+  }
   const idfPath = process.env.IDF_PATH || '';
   const now = new Date().toISOString();
   const effectivePreset =

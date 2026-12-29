@@ -8,13 +8,14 @@ import {
   ArrowRight,
   HardDrive,
 } from 'lucide-react';
-import { BOARD_VISUAL_CONFIGS } from '../lib/boardPinMaps.ts';
+import { getBoardVisualConfig } from '../lib/boardPinMaps.ts';
 import type { ChipProfile, ProjectRecord } from '../../shared/types.ts';
 
 interface ProjectsHomePageProps {
   projects: ProjectRecord[];
   chips: ChipProfile[];
   activeProjectId: string | null;
+  isBusy?: boolean;
   onOpenProject: (id: string) => void;
   onCreateEmpty: () => void;
   onCreateImport: () => void;
@@ -38,6 +39,7 @@ export function ProjectsHomePage({
   projects,
   chips,
   activeProjectId,
+  isBusy = false,
   onOpenProject,
   onCreateEmpty,
   onCreateImport,
@@ -159,9 +161,7 @@ export function ProjectsHomePage({
               <tbody className="divide-y divide-black/15">
                 {filtered.map((proj) => {
                   const chip = chipMap.get(proj.chipTarget);
-                  const img =
-                    BOARD_VISUAL_CONFIGS[proj.chipTarget]?.image ||
-                    '/assets/boards/esp32-s3-devkitc-1.jpeg';
+                  const img = getBoardVisualConfig(proj.chipTarget, proj.boardPreset).image;
                   const isCurrent = proj.id === activeProjectId;
                   const shortPath = proj.workspacePath.replace(/^\/(home|root)\/[^/]+/, '~');
                   const isConfirming = confirmDeleteId === proj.id;
@@ -169,7 +169,7 @@ export function ProjectsHomePage({
                   return (
                     <tr
                       key={proj.id}
-                      onDoubleClick={() => onOpenProject(proj.id)}
+                      onDoubleClick={() => { if (!isBusy) onOpenProject(proj.id); }}
                       className={`cursor-pointer transition-colors ${
                         isCurrent ? 'bg-[#FEF9C3]/60 hover:bg-[#FEF9C3]' : 'bg-white hover:bg-slate-50'
                       }`}
@@ -256,8 +256,9 @@ export function ProjectsHomePage({
                             <>
                               <button
                                 type="button"
+                                disabled={isBusy}
                                 onClick={() => onOpenProject(proj.id)}
-                                className="nb-btn bg-[#FFD600] px-3 py-1.5 text-[11px] inline-flex items-center gap-1"
+                                className="nb-btn bg-[#FFD600] px-3 py-1.5 text-[11px] inline-flex items-center gap-1 disabled:opacity-60"
                               >
                                 Open
                                 <ArrowRight className="w-3 h-3" strokeWidth={2.75} />

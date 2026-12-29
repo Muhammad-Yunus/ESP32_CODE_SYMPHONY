@@ -268,12 +268,18 @@ export default function App() {
     let finalState = created;
     let importWarnings: string[] = [];
     if (payload.mode === 'import' && payload.importConfig) {
-      const imp = await api.importConfig(created.project.id, {
-        kind: payload.importConfig.kind,
-        content: payload.importConfig.content,
-      });
-      finalState = imp.state;
-      importWarnings = imp.summary.warnings || [];
+      try {
+        const imp = await api.importConfig(created.project.id, {
+          kind: payload.importConfig.kind,
+          content: payload.importConfig.content,
+        });
+        finalState = imp.state;
+        importWarnings = imp.summary.warnings || [];
+      } catch (err) {
+        // Avoid leaving an orphaned empty project behind if import validation fails
+        await api.deleteProject(created.project.id).catch(() => {});
+        throw err;
+      }
     }
     setProjects((prev) => [finalState.project, ...prev]);
     setState(finalState);
@@ -406,6 +412,7 @@ export default function App() {
             projects={projects}
             chips={chips}
             activeProjectId={state?.project.id ?? null}
+            isBusy={isBusy}
             onOpenProject={handleOpenProjectFromHome}
             onCreateEmpty={() => openNewProjectWizard('empty')}
             onCreateImport={() => openNewProjectWizard('import')}
@@ -516,6 +523,7 @@ export default function App() {
             artifacts={artifacts}
             preserveUserCode={preserveUserCode}
             canDelete={true}
+            isBusy={isBusy}
             onTogglePreserve={setPreserveUserCode}
             onUpdateProject={async (patch) => {
               const { name: _lockedName, chipTarget: _lockedChip, boardPreset: _lockedBoard, ...safePatch } = patch;

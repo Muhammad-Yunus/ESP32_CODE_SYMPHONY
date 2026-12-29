@@ -11,7 +11,7 @@ import {
   ArrowRight,
   RotateCcw,
 } from 'lucide-react';
-import { BOARD_VISUAL_CONFIGS } from '../lib/boardPinMaps.ts';
+import { getBoardVisualConfig } from '../lib/boardPinMaps.ts';
 import type { BoardPreset, ChipProfile, ChipTarget, ProjectFullState } from '../../shared/types.ts';
 
 interface BoardSelectorPageProps {
@@ -34,8 +34,8 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
   const catalog: BoardCatalogRow[] = useMemo(() => {
     const rows: BoardCatalogRow[] = [];
     for (const chip of chips) {
-      const img = BOARD_VISUAL_CONFIGS[chip.id]?.image || '/assets/boards/esp32-s3-devkitc-1.jpeg';
       for (const board of chip.boards) {
+        const img = getBoardVisualConfig(chip.id, board.name).image;
         rows.push({ chip, board, image: img });
       }
     }
@@ -426,7 +426,7 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
                     {featured.chip.peripheralTree.reduce((s, c) => s + c.items.length, 0)} Peripherals Exposed
                   </span>
                   <span className="px-2 py-0.5 rounded border border-black bg-[#4ADE80]/40">
-                    {featured.board.defaultPins.length} Pre-Mapped Board Pins
+                    {featured.board.defaultPins.length} Demo Preset Pins
                   </span>
                 </div>
               </div>

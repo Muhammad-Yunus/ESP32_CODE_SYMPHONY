@@ -16,7 +16,7 @@ import {
   isPresetCompatible,
   type ProjectPresetId,
 } from '../../shared/projectPresets.ts';
-import { BOARD_VISUAL_CONFIGS } from '../lib/boardPinMaps.ts';
+import { getBoardVisualConfig } from '../lib/boardPinMaps.ts';
 import type { ChipProfile, ChipTarget } from '../../shared/types.ts';
 
 export type NewProjectMode = 'empty' | 'preset' | 'import';
@@ -66,6 +66,7 @@ export function NewProjectModal({
       setMode(initialMode);
       // Jump straight to step 2 when launched directly via Import Config button
       setStep(initialMode === 'import' ? 2 : 1);
+      setName('my_esp32_project');
       setFormError(null);
       setImportContent('');
     }
@@ -173,9 +174,9 @@ export function NewProjectModal({
     }
   };
 
-  const boardImg =
-    (selectedProfile && BOARD_VISUAL_CONFIGS[selectedProfile.id]?.image) ||
-    '/assets/boards/esp32-s3-devkitc-1.jpeg';
+  const boardImg = selectedProfile
+    ? getBoardVisualConfig(selectedProfile.id, resolvedBoard).image
+    : '/assets/boards/esp32-s3-devkitc-1.jpeg';
 
   const steps: Array<{ num: WizardStep; label: string }> = [
     { num: 1, label: 'Project Type' },
@@ -197,9 +198,10 @@ export function NewProjectModal({
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="Close modal"
-            className="nb-btn bg-white p-1"
+            className="nb-btn bg-white p-1 disabled:opacity-50"
           >
             <X className="w-4 h-4" strokeWidth={2.5} />
           </button>
@@ -211,7 +213,7 @@ export function NewProjectModal({
             {steps.map((s, idx) => {
               const isDone = step > s.num;
               const isActive = step === s.num;
-              const canJump = s.num < step;
+              const canJump = s.num < step && !busy;
               return (
                 <div key={s.num} className="flex items-center gap-2 flex-1 min-w-0">
                   <button
@@ -595,14 +597,20 @@ export function NewProjectModal({
             {step > 1 ? (
               <button
                 type="button"
+                disabled={busy}
                 onClick={handleBack}
-                className="nb-btn bg-white px-4 py-2 text-xs inline-flex items-center gap-1.5"
+                className="nb-btn bg-white px-4 py-2 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} />
                 Back
               </button>
             ) : (
-              <button type="button" onClick={onClose} className="nb-btn bg-white px-4 py-2 text-xs">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onClose}
+                className="nb-btn bg-white px-4 py-2 text-xs disabled:opacity-50"
+              >
                 Cancel
               </button>
             )}

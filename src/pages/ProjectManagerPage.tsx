@@ -5,7 +5,6 @@ import {
   Shield,
   FileCode2,
   CheckSquare,
-  FolderOpen,
   Download,
   Upload,
   Eye,
@@ -36,6 +35,7 @@ interface ProjectManagerPageProps {
   artifacts: GeneratedArtifact[];
   preserveUserCode: boolean;
   canDelete: boolean;
+  isBusy?: boolean;
   onTogglePreserve: (val: boolean) => void;
   onUpdateProject: (patch: Partial<ProjectRecord>) => Promise<void>;
   onDeleteProject: () => Promise<void>;
@@ -60,6 +60,7 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
     artifacts,
     preserveUserCode,
     canDelete,
+    isBusy = false,
     onTogglePreserve,
     onUpdateProject,
     onDeleteProject,
@@ -141,23 +142,29 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
           );
         })}
 
-        {/* Quick Export Actions inside Sidebar */}
-        <div className="pt-2 border-t-2 border-black space-y-1.5">
-          <button
-            type="button"
-            onClick={onGenerateCode}
-            className="nb-btn w-full bg-[#FFD600] py-2 text-xs flex items-center justify-center gap-1.5"
-          >
-            <FileCode2 className="w-3.5 h-3.5" strokeWidth={2.5} /> Generate Code
-          </button>
-          <button
-            type="button"
-            onClick={onDownloadZip}
-            className="nb-btn w-full bg-[#38BDF8] py-2 text-xs flex items-center justify-center gap-1.5"
-          >
-            <Download className="w-3.5 h-3.5" strokeWidth={2.5} /> Export .ZIP
-          </button>
-        </div>
+        {/* Quick Export Actions inside Sidebar (hidden on Code Generator tab to avoid duplicate buttons) */}
+        {section !== 'codegen' && (
+          <div className="pt-2 border-t-2 border-black space-y-1.5">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onGenerateCode}
+              className="nb-btn w-full bg-[#FFD600] py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              <FileCode2 className="w-3.5 h-3.5" strokeWidth={2.5} />
+              {isBusy ? 'Working...' : 'Generate Code'}
+            </button>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onDownloadZip}
+              className="nb-btn w-full bg-[#38BDF8] py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={2.5} />
+              Export .ZIP
+            </button>
+          </div>
+        )}
       </aside>
 
       {/* Right Content Pane */}
@@ -259,9 +266,18 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
                   }
                   className="nb-input flex-1 font-mono text-xs"
                 />
-                <span className="nb-btn bg-[#FFE066] px-2.5 flex items-center">
-                  <FolderOpen className="w-4 h-4" />
-                </span>
+                <button
+                  type="button"
+                  disabled={!workspacePath.trim() || workspacePath.trim() === state.project.workspacePath || isBusy}
+                  onClick={() =>
+                    workspacePath.trim() &&
+                    workspacePath.trim() !== state.project.workspacePath &&
+                    onUpdateProject({ workspacePath: workspacePath.trim() })
+                  }
+                  className="nb-btn bg-[#FFE066] px-3 text-xs disabled:opacity-50"
+                >
+                  Apply
+                </button>
               </div>
             </div>
 
@@ -407,15 +423,18 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={onGenerateCode}
-                  className="nb-btn flex-1 bg-[#FFD600] py-2.5 text-xs flex items-center justify-center gap-1.5"
+                  className="nb-btn flex-1 bg-[#FFD600] py-2.5 text-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
-                  <FileCode2 className="w-4 h-4" strokeWidth={2.5} /> Generate Code to Workspace
+                  <FileCode2 className="w-4 h-4" strokeWidth={2.5} />
+                  {isBusy ? 'Working...' : 'Generate Code to Workspace'}
                 </button>
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={onDownloadZip}
-                  className="nb-btn flex-1 bg-[#38BDF8] py-2.5 text-xs flex items-center justify-center gap-1.5"
+                  className="nb-btn flex-1 bg-[#38BDF8] py-2.5 text-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
                   <Download className="w-4 h-4" strokeWidth={2.5} /> Download Project (.zip)
                 </button>
