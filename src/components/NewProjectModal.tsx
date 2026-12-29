@@ -67,6 +67,7 @@ export function NewProjectModal({
       // Jump straight to step 2 when launched directly via Import Config button
       setStep(initialMode === 'import' ? 2 : 1);
       setName('my_esp32_project');
+      setSelectedPresetId('iot_sensor');
       setFormError(null);
       setImportContent('');
     }
@@ -116,7 +117,9 @@ export function NewProjectModal({
     reader.readAsText(file);
   };
 
-  const handleNext = () => {
+  const handleNext = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.preventDefault();
+    e?.stopPropagation();
     setFormError(null);
     if (step === 1) {
       setStep(2);
@@ -619,6 +622,7 @@ export function NewProjectModal({
           <div className="flex items-center gap-2">
             {step < 3 ? (
               <button
+                key="wizard-next"
                 type="button"
                 onClick={handleNext}
                 className="nb-btn bg-[#FFD600] px-5 py-2 text-xs inline-flex items-center gap-1.5"
@@ -628,6 +632,7 @@ export function NewProjectModal({
               </button>
             ) : (
               <button
+                key="wizard-submit"
                 type="submit"
                 disabled={busy}
                 className="nb-btn bg-[#4ADE80] px-5 py-2 text-xs inline-flex items-center gap-1.5"
