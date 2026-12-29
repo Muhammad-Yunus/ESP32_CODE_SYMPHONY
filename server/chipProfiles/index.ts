@@ -1,10 +1,13 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import type { ChipProfile, ChipTarget } from '../../shared/types.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// Anchor on process.cwd() (the repo root, where package.json lives) rather than
+// import.meta.url/__dirname. In dev (tsx server.ts from the root) that is the
+// same folder, but the natify esbuild bundle flattens this file into
+// native/server.cjs, which would relocate __dirname to native/ and lose the
+// adjacent .json files. Matches server/db/index.ts, which also anchors on cwd.
+const __dirname = path.resolve(process.cwd(), 'server', 'chipProfiles');
 
 const TARGETS: ChipTarget[] = ['esp32', 'esp32s3', 'esp32c3', 'esp32c6', 'esp32c5', 'esp32p4'];
 

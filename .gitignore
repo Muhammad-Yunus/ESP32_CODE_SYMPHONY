@@ -10,3 +10,10 @@ coverage/
 # Temporary AI Studio uploaded attachments
 public/assets/aistudio/
 
+native/icon.png
+native/ESP32CodeSymphony.ico
+native/server.cjs
+native/ESP32CodeSymphonyStudio.exe
+native/.icon-profile/
+native/ESP32CodeSymphony-profile/
+native/dist

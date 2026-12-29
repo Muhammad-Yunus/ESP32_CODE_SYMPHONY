@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "ESP32CodeSymphony Theme",
+  "version": "1.0",
+  "theme": {
+    "colors": {
+      "frame": [
+        56,
+        189,
+        248
+      ],
+      "frame_inactive": [
+        56,
+        189,
+        248
+      ],
+      "tab_text": [
+        17,
+        17,
+        17
+      ],
+      "tab_background_text": [
+        17,
+        17,
+        17
+      ]
+    }
+  }
+}
