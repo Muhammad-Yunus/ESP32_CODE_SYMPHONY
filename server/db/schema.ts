@@ -20,6 +20,7 @@ export const pinAssignments = sqliteTable('pin_assignments', {
   gpioNum: integer('gpio_num').notNull(),
   peripheral: text('peripheral').notNull(),
   signal: text('signal').notNull(),
+  userLabel: text('user_label').notNull().default(''),
   ioMode: text('io_mode').notNull(),
   pullMode: text('pull_mode').notNull(),
   driveStrength: integer('drive_strength').notNull().default(2),

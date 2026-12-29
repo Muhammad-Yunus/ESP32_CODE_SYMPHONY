@@ -27,6 +27,7 @@ interface PinoutPageProps {
     gpioNum: number;
     peripheral: string;
     signal: string;
+    userLabel?: string;
     ioMode: PinIoMode;
     pullMode: PullMode;
     driveStrength: DriveStrength;
@@ -51,11 +52,24 @@ function getPinHexColor(signal: string): string {
   if (s.includes('UART')) return '#4ADE80';
   if (s.includes('I2C')) return '#FFD600';
   if (s.includes('SPI') || s.includes('MIPI')) return '#FF6B9D';
-  if (s.includes('ADC') || s.includes('HOSTED') || s.includes('SDIO')) return '#38BDF8';
-  if (s.includes('LEDC') || s.includes('DAC') || s.includes('RMT')) return '#FB923C';
-  if (s.includes('USB') || s.includes('EMAC')) return '#A78BFA';
+  if (s.includes('ADC') || s.includes('HOSTED') || s.includes('SDIO') || s.includes('SDMMC')) return '#38BDF8';
+  if (s.includes('LEDC') || s.includes('DAC') || s.includes('RMT') || s.includes('PWM') || s.includes('MCPWM')) return '#FB923C';
+  if (s.includes('USB') || s.includes('EMAC') || s.includes('TWAI')) return '#A78BFA';
+  if (s.includes('I2S')) return '#2DD4BF';
+  if (s.includes('TOUCH')) return '#FACC15';
   if (s.includes('BOOT')) return '#F87171';
-  return '#FFFFFF';
+  return '#86EFAC';
+}
+
+function formatLabelMacro(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!cleaned) return '';
+  const safe = /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned;
+  return safe.endsWith('_PIN') ? safe : `${safe}_PIN`;
 }
 
 export function PinoutPage({
@@ -86,6 +100,7 @@ export function PinoutPage({
   );
 
   const [draftSignal, setDraftSignal] = useState('');
+  const [draftLabel, setDraftLabel] = useState('');
   const [draftMode, setDraftMode] = useState<PinIoMode>('input_output');
   const [draftPull, setDraftPull] = useState<PullMode>('pullup');
   const [draftDrive, setDraftDrive] = useState<DriveStrength>(2);
@@ -98,6 +113,7 @@ export function PinoutPage({
     const isInputOnly = Boolean(cap?.inputOnly);
     const nextMode: PinIoMode = existing?.ioMode || (isInputOnly ? 'input' : 'input_output');
     setDraftSignal(existing?.signal || cap?.functions[0] || 'GPIO');
+    setDraftLabel(existing?.userLabel || '');
     setDraftMode(
       isInputOnly && nextMode !== 'input' && nextMode !== 'analog' ? 'input' : nextMode
     );
@@ -121,13 +137,14 @@ export function PinoutPage({
     const isInputOnly = Boolean(cap?.inputOnly);
     const nextMode: PinIoMode = existing?.ioMode || (isInputOnly ? 'input' : 'input_output');
     setDraftSignal(existing?.signal || cap?.functions[0] || 'GPIO');
+    setDraftLabel(existing?.userLabel || '');
     setDraftMode(
       isInputOnly && nextMode !== 'input' && nextMode !== 'analog' ? 'input' : nextMode
     );
     setDraftPull(isInputOnly ? 'none' : existing?.pullMode || 'none');
     setDraftDrive(existing?.driveStrength ?? 2);
     setDraftRtc(cap?.rtcIo ? (existing?.isRtcWakeup ?? false) : false);
-  }, [chip.id, state.project.id, selectedGpio, currentAssignment?.id, currentAssignment?.signal, currentAssignment?.ioMode, currentAssignment?.pullMode, currentAssignment?.driveStrength, currentAssignment?.isRtcWakeup]);
+  }, [chip.id, state.project.id, selectedGpio, currentAssignment?.id, currentAssignment?.signal, currentAssignment?.userLabel, currentAssignment?.ioMode, currentAssignment?.pullMode, currentAssignment?.driveStrength, currentAssignment?.isRtcWakeup]);
 
   useEffect(() => {
     if (
@@ -269,6 +286,7 @@ export function PinoutPage({
       gpioNum: pinCap.gpio,
       peripheral: derivePeripheral(effectiveSignal),
       signal: effectiveSignal,
+      userLabel: draftLabel.trim(),
       ioMode: safeMode,
       pullMode: safePull,
       driveStrength: draftDrive,
@@ -559,7 +577,7 @@ export function PinoutPage({
                     style={{ cursor: 'pointer' }}
                   >
                     <title>
-                      {`GPIO${anchor.gpio} (${anchor.silkscreen})${assigned ? ` → ${assigned.signal}` : ''}`}
+                      {`GPIO${anchor.gpio} (${anchor.silkscreen})${assigned ? ` → ${assigned.userLabel ? `${assigned.userLabel} (${assigned.signal})` : assigned.signal}` : ''}`}
                     </title>
                     {selected && (
                       <circle
@@ -594,9 +612,19 @@ export function PinoutPage({
                 const isTopBottom = trace.side === 'top' || trace.side === 'bottom';
                 const { x: bx, y: by, w: badgeW, h: badgeH } = trace.badgeRect;
 
-                const fill = assigned ? getPinHexColor(assigned.signal) : '#FFFFFF';
+                const fill = assigned
+                  ? getPinHexColor(assigned.signal)
+                  : selected
+                    ? '#FFE4EE'
+                    : '#FFFFFF';
+                const shadowFill = selected ? '#FF6B9D' : '#000000';
                 const gpioText = `IO${String(trace.gpio).padStart(2, '0')}`;
-                const rightText = assigned ? assigned.signal : anchor.silkscreen;
+                const userLbl = assigned?.userLabel?.trim() || '';
+                const rawRight = assigned ? (userLbl || assigned.signal) : anchor.silkscreen;
+                const rightText = rawRight.length > 13 ? `${rawRight.slice(0, 12)}…` : rawRight;
+                const badgeTooltip = assigned
+                  ? `GPIO${trace.gpio}${userLbl ? ` · ${userLbl}` : ''} → ${assigned.signal}`
+                  : `GPIO${trace.gpio} (${anchor.silkscreen})`;
                 const label = isVertical
                   ? `${gpioText} · ${rightText}`
                   : isTopBottom
@@ -616,13 +644,14 @@ export function PinoutPage({
                       onClick={() => selectPin(trace.gpio)}
                       style={{ cursor: 'pointer' }}
                     >
+                      <title>{badgeTooltip}</title>
                       <rect
                         x={bx + shadowOffset}
                         y={by + shadowOffset}
                         width={badgeW}
                         height={badgeH}
                         rx={9}
-                        fill="#000000"
+                        fill={shadowFill}
                       />
                       <rect
                         x={bx}
@@ -668,13 +697,14 @@ export function PinoutPage({
                     onClick={() => selectPin(trace.gpio)}
                     style={{ cursor: 'pointer' }}
                   >
+                    <title>{badgeTooltip}</title>
                     <rect
                       x={bx + shadowOffset}
                       y={by + shadowOffset}
                       width={badgeW}
                       height={badgeH}
                       rx={9}
-                      fill="#000000"
+                      fill={shadowFill}
                     />
                     <rect
                       x={bx}
@@ -748,12 +778,42 @@ export function PinoutPage({
                 onChange={(e) => setDraftSignal(e.target.value)}
                 className="nb-select w-full font-mono text-xs bg-[#FFE066]"
               >
+                {!pinCap.functions.includes(effectiveSignal) && (
+                  <option value={effectiveSignal} className="bg-white">
+                    {effectiveSignal}
+                  </option>
+                )}
                 {pinCap.functions.map((fn) => (
                   <option key={fn} value={fn} className="bg-white">
                     {fn}
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-extrabold uppercase mb-1">
+                User Label (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={32}
+                value={draftLabel}
+                onChange={(e) => setDraftLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleApply();
+                  }
+                }}
+                placeholder="e.g. STATUS_LED, BTN_OK"
+                className="nb-input w-full font-mono text-xs bg-white"
+              />
+              {draftLabel.trim() && formatLabelMacro(draftLabel) && (
+                <div className="text-[10px] font-mono text-slate-600 mt-1 truncate">
+                  C macro: <code className="font-bold text-black">#define {formatLabelMacro(draftLabel)} GPIO_NUM_{pinCap.gpio}</code>
+                </div>
+              )}
             </div>
 
             <div>

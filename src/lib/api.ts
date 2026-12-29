@@ -56,6 +56,7 @@ export const api = {
     gpioNum: number;
     peripheral: string;
     signal: string;
+    userLabel?: string;
     ioMode: string;
     pullMode: string;
     driveStrength: number;

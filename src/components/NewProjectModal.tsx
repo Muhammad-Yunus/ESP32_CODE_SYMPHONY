@@ -55,7 +55,7 @@ export function NewProjectModal({
   const [name, setName] = useState('my_esp32_project');
   const [target, setTarget] = useState<ChipTarget>('esp32s3');
   const [boardPreset, setBoardPreset] = useState('');
-  const [selectedPresetId, setSelectedPresetId] = useState<Exclude<ProjectPresetId, 'empty'>>('iot_sensor');
+  const [selectedPresetId, setSelectedPresetId] = useState<Exclude<ProjectPresetId, 'empty'>>('blink_led');
   const [importKind, setImportKind] = useState<'sdkconfig' | 'partitions'>('sdkconfig');
   const [importContent, setImportContent] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -67,7 +67,7 @@ export function NewProjectModal({
       // Jump straight to step 2 when launched directly via Import Config button
       setStep(initialMode === 'import' ? 2 : 1);
       setName('my_esp32_project');
-      setSelectedPresetId('iot_sensor');
+      setSelectedPresetId('blink_led');
       setFormError(null);
       setImportContent('');
     }
@@ -98,7 +98,7 @@ export function NewProjectModal({
     setBoardPreset(chip.defaultBoardPreset || chip.boards[0]?.name || '');
     const currentPreset = PROJECT_PRESETS.find((p) => p.id === selectedPresetId);
     if (currentPreset && !isPresetCompatible(currentPreset, chip)) {
-      setSelectedPresetId('iot_sensor');
+      setSelectedPresetId('blink_led');
     }
   };
 
@@ -314,7 +314,7 @@ export function NewProjectModal({
                       From Preset
                     </div>
                     <p className="text-xs text-black/80 mt-1">
-                      Pick a starter template in Step 3: IoT Sensor Node, Wi-Fi + BLE, Thread / Zigbee, Ethernet Gateway, or Board Starter Demo.
+                      Pick a starter template in Step 3: Blink LED, Hello World, IoT Sensor Node, Wi-Fi + BLE, Thread / Zigbee, Ethernet Gateway, or Board Starter Demo.
                     </p>
                   </div>
                   {mode === 'preset' && <Check className="w-5 h-5 shrink-0 mt-0.5" strokeWidth={3} />}

@@ -75,6 +75,7 @@ export function initDatabase() {
       gpio_num INTEGER NOT NULL,
       peripheral TEXT NOT NULL,
       signal TEXT NOT NULL,
+      user_label TEXT NOT NULL DEFAULT '',
       io_mode TEXT NOT NULL,
       pull_mode TEXT NOT NULL,
       drive_strength INTEGER NOT NULL DEFAULT 2,
@@ -191,6 +192,18 @@ export function initDatabase() {
       created_at TEXT NOT NULL
     );
   `);
+
+  // Safe idempotent migration for pre-existing SQLite DBs created before user_label was added
+  const pinCols = sqlite.prepare('PRAGMA table_info(pin_assignments)').all() as Array<{ name: string }>;
+  if (!pinCols.some((c) => c.name === 'user_label')) {
+    sqlite.exec("ALTER TABLE pin_assignments ADD COLUMN user_label TEXT NOT NULL DEFAULT ''");
+    logger.info('db', 'Migrated pin_assignments table with user_label column');
+  }
+
+  // Normalize earlier Blink LED preset rows where LED_OUT was stored in signal instead of user_label
+  sqlite.exec(
+    "UPDATE pin_assignments SET user_label = 'LED_OUT', signal = 'GPIO' WHERE peripheral = 'GPIO' AND signal = 'LED_OUT' AND user_label = ''"
+  );
 
   const existing = db.select().from(schema.projects).all();
   if (existing.length > 0) {
@@ -332,9 +345,9 @@ export function seedDefaultProject(
   for (const kc of baseKconfigs) kconfigMap.set(kc.key, { value: kc.value, category: kc.category });
   const setKc = (key: string, value: string, category: string) => kconfigMap.set(key, { value, category });
 
-  const insertPins = (pins: typeof board.defaultPins) => {
+  const insertPins = (pins: Array<(typeof board.defaultPins)[number] & { userLabel?: string }>) => {
     for (const p of pins) {
-      db.insert(schema.pinAssignments).values({ id: uid(), projectId, ...p }).run();
+      db.insert(schema.pinAssignments).values({ id: uid(), projectId, ...p, userLabel: p.userLabel ?? '' }).run();
     }
   };
   const insertDefaultAdc1 = () => {
@@ -380,7 +393,60 @@ export function seedDefaultProject(
   let sleepMode: 'light' | 'deep' = 'light';
   let wakeupSources: string[] = [];
 
-  if (effectivePreset === 'iot_sensor') {
+  if (effectivePreset === 'blink_led') {
+    const isSafeBlinkPin = (gpio: number): boolean => {
+      const cap = profile.pins.find((p) => p.gpio === gpio);
+      if (!cap) return false;
+      if (cap.inputOnly || cap.flashPsram || cap.strapping || cap.usbJtag) return false;
+      return !cap.functions.some((fn) => fn.startsWith('UART0'));
+    };
+    const boardLedcPin = board.defaultPins.find((p) => p.peripheral === 'LEDC')?.gpioNum;
+    const ledGpio =
+      boardLedcPin !== undefined && isSafeBlinkPin(boardLedcPin)
+        ? boardLedcPin
+        : profile.pins.find((p) => isSafeBlinkPin(p.gpio))?.gpio ??
+          profile.pins.find((p) => !p.inputOnly && !p.flashPsram)?.gpio ??
+          0;
+    insertPins([
+      {
+        gpioNum: ledGpio,
+        peripheral: 'GPIO',
+        signal: 'GPIO',
+        userLabel: 'LED_OUT',
+        ioMode: 'output',
+        pullMode: 'none',
+        driveStrength: 2,
+        isRtcWakeup: false,
+      },
+    ]);
+    db.insert(schema.rtosTasks).values([
+      {
+        id: uid(),
+        projectId,
+        name: 'BlinkTask',
+        coreAffinity: 0,
+        stackSize: 2048,
+        priority: 2,
+        entryFn: 'blink_task_entry',
+        isStaticAlloc: false,
+        enabled: true,
+      },
+    ]).run();
+  } else if (effectivePreset === 'hello_world') {
+    db.insert(schema.rtosTasks).values([
+      {
+        id: uid(),
+        projectId,
+        name: 'HelloTask',
+        coreAffinity: 0,
+        stackSize: 2048,
+        priority: 2,
+        entryFn: 'hello_task_entry',
+        isStaticAlloc: false,
+        enabled: true,
+      },
+    ]).run();
+  } else if (effectivePreset === 'iot_sensor') {
     insertPins(
       board.defaultPins.filter(
         (p) =>

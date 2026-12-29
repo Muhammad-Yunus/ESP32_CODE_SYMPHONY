@@ -631,6 +631,22 @@ project(${sanitizeCIdent(project.name)})
   const seenMacros = new Set<string>();
   const pinDefines: string[] = [];
   for (const p of pins) {
+    const rawLabel = (p.userLabel || '').trim();
+    const cleanedLabel = rawLabel
+      ? rawLabel
+          .toUpperCase()
+          .replace(/[^A-Z0-9_]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+      : '';
+    if (cleanedLabel) {
+      const safeLabel = /^[0-9]/.test(cleanedLabel) ? `_${cleanedLabel}` : cleanedLabel;
+      let labelMacro = safeLabel.endsWith('_PIN') ? safeLabel : `${safeLabel}_PIN`;
+      if (seenMacros.has(labelMacro)) {
+        labelMacro = `${labelMacro}_GPIO${p.gpioNum}`;
+      }
+      seenMacros.add(labelMacro);
+      pinDefines.push(`#define ${labelMacro} GPIO_NUM_${p.gpioNum} // ${rawLabel} (${p.signal})`);
+    }
     let macro = `PIN_${sanitizeCIdent(p.signal).toUpperCase()}`;
     if (seenMacros.has(macro)) {
       macro = `${macro}_GPIO${p.gpioNum}`;
@@ -1022,16 +1038,47 @@ ${enabledTasks
 
   // 10. main/main.c with strict USER CODE preservation & orphan block rescue
   const mainSeenTags = new Set<string>();
+  const ledOutPin =
+    pins.find(
+      (p) =>
+        p.peripheral === 'GPIO' &&
+        ((p.userLabel || '').trim().toUpperCase() === 'LED_OUT' || p.signal === 'LED_OUT') &&
+        p.ioMode === 'output'
+    ) ||
+    pins.find((p) => p.peripheral === 'GPIO' && (p.ioMode === 'output' || p.ioMode === 'input_output'));
+
+  const buildDefaultTaskBody = (t: { name: string; entryFn: string }): string => {
+    if (t.entryFn === 'blink_task_entry' && ledOutPin) {
+      return `    int led_state = 0;
+    ESP_LOGI(TAG, "BlinkTask toggling GPIO%d every 500 ms", GPIO_NUM_${ledOutPin.gpioNum});
+    while (1) {
+        led_state = !led_state;
+        gpio_set_level(GPIO_NUM_${ledOutPin.gpioNum}, led_state);
+        ESP_LOGI(TAG, "LED %s", led_state ? "ON" : "OFF");
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }`;
+    }
+    if (t.entryFn === 'hello_task_entry') {
+      return `    uint32_t count = 0;
+    ESP_LOGI(TAG, "HelloTask started on core %d", xPortGetCoreID());
+    while (1) {
+        printf("Hello World! (#%lu)\\n", (unsigned long)++count);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }`;
+    }
+    return `    ESP_LOGI(TAG, "${t.name} running on core %d", xPortGetCoreID());
+    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }`;
+  };
+
   const mainTaskBlocks = enabledTasks
     .map(
       (t) => `void ${sanitizeCIdent(t.entryFn)}(void *pvParameters) {
     (void)pvParameters;
     ${wrapUserBlock(
       `TASK_${sanitizeCIdent(t.name).toUpperCase()}`,
-      `    ESP_LOGI(TAG, "${t.name} running on core %d", xPortGetCoreID());
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }`,
+      buildDefaultTaskBody(t),
       preservedBlocks,
       mainSeenTags
     )}

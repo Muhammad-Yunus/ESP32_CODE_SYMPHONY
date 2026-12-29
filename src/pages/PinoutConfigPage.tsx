@@ -35,6 +35,7 @@ interface PinoutConfigPageProps {
     gpioNum: number;
     peripheral: string;
     signal: string;
+    userLabel?: string;
     ioMode: PinIoMode;
     pullMode: PullMode;
     driveStrength: DriveStrength;
@@ -834,7 +835,9 @@ export function PinoutConfigPage(props: PinoutConfigPageProps) {
                           className="nb-btn bg-[#4ADE80]/40 px-2.5 py-1 text-xs font-mono flex items-center gap-1.5"
                         >
                           <span>GPIO{String(p.gpioNum).padStart(2, '0')}</span>
-                          <span className="text-slate-700">→ {p.signal}</span>
+                          <span className="text-slate-700">
+                            → {p.userLabel?.trim() ? `${p.userLabel.trim()} (${p.signal})` : p.signal}
+                          </span>
                         </button>
                       ))}
                     </div>

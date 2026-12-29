@@ -251,7 +251,16 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       chipTarget: z.string().refine(isValidChipTarget),
       boardPreset: z.string().optional(),
       presetId: z
-        .enum(['empty', 'iot_sensor', 'wifi_ble', 'thread_zigbee', 'ethernet', 'board_demo'])
+        .enum([
+          'empty',
+          'blink_led',
+          'hello_world',
+          'iot_sensor',
+          'wifi_ble',
+          'thread_zigbee',
+          'ethernet',
+          'board_demo',
+        ])
         .optional()
         .default('empty'),
     });
@@ -342,6 +351,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       gpioNum: z.number().int().min(0).max(60),
       peripheral: z.string().min(1).max(32),
       signal: z.string().min(1).max(40),
+      userLabel: z.string().max(32).optional().default('').transform((s) => s.trim()),
       ioMode: z.enum(['input', 'output', 'input_output', 'open_drain', 'analog', 'disabled']),
       pullMode: z.enum(['none', 'pullup', 'pulldown', 'pullup_pulldown']),
       driveStrength: z.number().int().min(0).max(3),

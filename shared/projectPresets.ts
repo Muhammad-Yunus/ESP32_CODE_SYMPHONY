@@ -2,6 +2,8 @@ import type { ChipProfile, ChipTarget } from './types.ts';
 
 export type ProjectPresetId =
   | 'empty'
+  | 'blink_led'
+  | 'hello_world'
   | 'iot_sensor'
   | 'wifi_ble'
   | 'thread_zigbee'
@@ -19,6 +21,22 @@ export interface ProjectPresetDef {
 }
 
 export const PROJECT_PRESETS: ProjectPresetDef[] = [
+  {
+    id: 'blink_led',
+    name: 'Blink LED',
+    tagline: 'GPIO output + BlinkTask',
+    description:
+      'Minimal hardware bring-up preset that maps a safe board GPIO as an output (LED_OUT) and creates a FreeRTOS task toggling it every 500 ms. All radios and other peripherals stay off.',
+    includes: ['1× GPIO Output (LED_OUT)', 'BlinkTask (500 ms)'],
+  },
+  {
+    id: 'hello_world',
+    name: 'Hello World',
+    tagline: 'Serial printf / log loop',
+    description:
+      'Minimal console bring-up preset with zero extra peripherals or GPIO pins mapped. Creates a FreeRTOS task printing "Hello World!" every second over the chip default console.',
+    includes: ['Default Console', 'HelloTask (1 s printf)'],
+  },
   {
     id: 'iot_sensor',
     name: 'IoT Sensor Node',

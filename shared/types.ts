@@ -150,6 +150,7 @@ export interface PinAssignment {
   gpioNum: number;
   peripheral: string;
   signal: string;
+  userLabel?: string;
   ioMode: PinIoMode;
   pullMode: PullMode;
   driveStrength: DriveStrength;
