@@ -351,6 +351,32 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
                   </div>
                 )}
               </div>
+              {chip.id === 'esp32p4' && (
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-extrabold uppercase mb-1">
+                    Silicon Revision (ESP32-P4)
+                  </label>
+                  <select
+                    value={
+                      state.kconfigOverrides.find((k) => k.key === 'CONFIG_ESP32P4_SELECTS_REV_LESS_V3')
+                        ?.value === 'y'
+                        ? 'y'
+                        : 'n'
+                    }
+                    onChange={(e) =>
+                      props.onSetKconfig('CONFIG_ESP32P4_SELECTS_REV_LESS_V3', e.target.value, 'system')
+                    }
+                    className="nb-select w-full text-xs font-mono"
+                  >
+                    <option value="n">v3.1+ (Latest Gen — IDF v6.x default)</option>
+                    <option value="y">v1.0 / v1.3 (Pre-v3.0 silicon)</option>
+                  </select>
+                  <p className="text-[10px] font-semibold text-slate-600 mt-1">
+                    ESP-IDF splits &lt; v3.0 and v3.1+ at compile time. Regenerate &amp; run{' '}
+                    <code className="font-mono">idf.py fullclean</code> after switching.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         )}

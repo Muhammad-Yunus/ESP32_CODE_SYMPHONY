@@ -391,11 +391,14 @@ export function computeEstimatesAndWarnings(input: {
       message: `CPU frequency ${input.clockConfig.cpuFreqMhz}MHz exceeds ${profile.shortName} max of ${profile.maxCpuFreqMhz}MHz.`,
     });
   } else if (profile.id === 'esp32p4' && input.clockConfig.cpuFreqMhz >= 400) {
+    const revLessV3 = getKconfig('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y';
     warnings.push({
       id: 'clock-p4-rev-v3',
-      severity: 'info',
+      severity: revLessV3 ? 'warning' : 'info',
       area: 'clock',
-      message: 'ESP32-P4 400MHz requires rev v3.x silicon (early v1.3 boards run safely at 360MHz with CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y).',
+      message: revLessV3
+        ? '400MHz is rated for ESP32-P4 v3.x+ silicon; set CPU clock to 360MHz when targeting rev v1.0/v1.3 (CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y).'
+        : 'ESP32-P4 400MHz requires rev v3.x+ silicon (early v1.0/v1.3 boards run safely at 360MHz with CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y).',
     });
   }
   if (!profile.flashFreqOptionsMhz.includes(input.clockConfig.flashFreqMhz)) {
