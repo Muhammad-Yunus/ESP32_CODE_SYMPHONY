@@ -137,7 +137,7 @@ function loadFullProjectState(projectId: string): ProjectFullState | null {
     id: 'default',
     projectId,
     xtalMhz: profile.defaultXtalMhz,
-    cpuFreqMhz: profile.maxCpuFreqMhz,
+    cpuFreqMhz: profile.id === 'esp32p4' ? 360 : profile.maxCpuFreqMhz,
     apbFreqMhz: profile.apbFreqMhz,
     rtcFastSrc: profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M',
     rtcSlowSrc: 'XTAL_32K',
@@ -633,7 +633,8 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
   // Clock config
   router.put('/projects/:id/clock', (req: Request, res: Response) => {
     const projectId = String(req.params.id);
-    if (!requireProject(projectId, res)) return;
+    const proj = requireProject(projectId, res);
+    if (!proj) return;
     const bodySchema = z.object({
       xtalMhz: z.number().int().min(20).max(60),
       cpuFreqMhz: z.number().int().min(40).max(400),
@@ -648,9 +649,28 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       res.status(400).json({ error: parsed.error.message });
       return;
     }
-    db.update(schema.clockConfigs).set(parsed.data).where(eq(schema.clockConfigs.projectId, projectId)).run();
+    const nextClock = { ...parsed.data };
+    if (proj.chipTarget === 'esp32p4' && nextClock.cpuFreqMhz >= 400) {
+      const revLessV3 = db
+        .select()
+        .from(schema.kconfigOverrides)
+        .where(
+          and(
+            eq(schema.kconfigOverrides.projectId, projectId),
+            eq(schema.kconfigOverrides.key, 'CONFIG_ESP32P4_SELECTS_REV_LESS_V3')
+          )
+        )
+        .get();
+      if (revLessV3?.value === 'y') {
+        nextClock.cpuFreqMhz = 360;
+        logger.warn('config', 'Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz for REV_LESS_V3', {
+          projectId,
+        });
+      }
+    }
+    db.update(schema.clockConfigs).set(nextClock).where(eq(schema.clockConfigs.projectId, projectId)).run();
     touchProject(projectId);
-    logger.info('config', 'Updated clock config', { projectId, ...parsed.data });
+    logger.info('config', 'Updated clock config', { projectId, ...nextClock });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -875,7 +895,8 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
   // Kconfig overrides
   router.put('/projects/:id/kconfig', (req: Request, res: Response) => {
     const projectId = String(req.params.id);
-    if (!requireProject(projectId, res)) return;
+    const proj = requireProject(projectId, res);
+    if (!proj) return;
     const bodySchema = z.object({
       key: z.string().regex(/^CONFIG_[A-Z0-9_]+$/),
       value: z.string().max(120),
@@ -899,6 +920,27 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         .run();
     } else {
       db.insert(schema.kconfigOverrides).values({ id: uid(), projectId, ...parsed.data }).run();
+    }
+    if (
+      proj.chipTarget === 'esp32p4' &&
+      parsed.data.key === 'CONFIG_ESP32P4_SELECTS_REV_LESS_V3' &&
+      parsed.data.value === 'y'
+    ) {
+      const currentClock = db
+        .select()
+        .from(schema.clockConfigs)
+        .where(eq(schema.clockConfigs.projectId, projectId))
+        .get();
+      if (currentClock && currentClock.cpuFreqMhz >= 400) {
+        db.update(schema.clockConfigs)
+          .set({ cpuFreqMhz: 360 })
+          .where(eq(schema.clockConfigs.projectId, projectId))
+          .run();
+        logger.warn('config', 'Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz for REV_LESS_V3', {
+          projectId,
+          prevCpuFreqMhz: currentClock.cpuFreqMhz,
+        });
+      }
     }
     touchProject(projectId);
     logger.info('config', 'Updated Kconfig override', {

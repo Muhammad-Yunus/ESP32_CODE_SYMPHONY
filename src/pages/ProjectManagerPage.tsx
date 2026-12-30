@@ -372,8 +372,8 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
                     <option value="y">v1.0 / v1.3 (Pre-v3.0 silicon)</option>
                   </select>
                   <p className="text-[10px] font-semibold text-slate-600 mt-1">
-                    ESP-IDF splits &lt; v3.0 and v3.1+ at compile time. Regenerate &amp; run{' '}
-                    <code className="font-mono">idf.py fullclean</code> after switching.
+                    ESP-IDF splits &lt; v3.0 (max 360&nbsp;MHz, auto-clamped) and v3.1+ (up to 400&nbsp;MHz) at compile time. Regenerate &amp; run{' '}
+                    <code className="font-mono">idf.py fullclean</code> after switching so stale <code className="font-mono">sdkconfig</code> is cleared.
                   </p>
                 </div>
               )}

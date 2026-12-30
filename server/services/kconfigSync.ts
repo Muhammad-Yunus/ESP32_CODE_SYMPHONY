@@ -389,6 +389,42 @@ export function importSdkconfigText(
     );
     cpuFreqMhz = undefined;
   }
+  if (effectiveTarget === 'esp32p4') {
+    const existingRevLessV3 = db
+      .select()
+      .from(schema.kconfigOverrides)
+      .where(
+        and(
+          eq(schema.kconfigOverrides.projectId, projectId),
+          eq(schema.kconfigOverrides.key, 'CONFIG_ESP32P4_SELECTS_REV_LESS_V3')
+        )
+      )
+      .get();
+    const effectiveRevLessV3 = toUpsert.has('CONFIG_ESP32P4_SELECTS_REV_LESS_V3')
+      ? toUpsert.get('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y'
+      : existingRevLessV3?.value === 'y';
+
+    if (effectiveRevLessV3) {
+      if (cpuFreqMhz !== undefined && cpuFreqMhz >= 400) {
+        warnings.push(
+          `Clamped ESP32-P4 CPU frequency ${cpuFreqMhz}MHz -> 360MHz because CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y (400MHz triggers rtc_clk_cpu_freq_mhz_to_config(400) assert at clk.c:105 on rev v1.0/v1.3).`
+        );
+        cpuFreqMhz = 360;
+      } else if (cpuFreqMhz === undefined) {
+        const existingClock = db
+          .select()
+          .from(schema.clockConfigs)
+          .where(eq(schema.clockConfigs.projectId, projectId))
+          .get();
+        if (existingClock && existingClock.cpuFreqMhz >= 400) {
+          warnings.push(
+            `Clamped ESP32-P4 CPU frequency ${existingClock.cpuFreqMhz}MHz -> 360MHz because CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y (400MHz triggers rtc_clk_cpu_freq_mhz_to_config(400) assert at clk.c:105 on rev v1.0/v1.3).`
+          );
+          cpuFreqMhz = 360;
+        }
+      }
+    }
+  }
   if (xtalMhz !== undefined && !profile.xtalOptionsMhz.includes(xtalMhz)) {
     warnings.push(
       `Skipped XTAL frequency ${xtalMhz}MHz (unsupported on ${profile.shortName}; valid: ${profile.xtalOptionsMhz.join('/')} MHz)`

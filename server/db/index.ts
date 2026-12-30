@@ -250,6 +250,18 @@ export function initDatabase() {
     });
   }
 
+  // Idempotent migration: raise BlinkTask/HelloTask stacks below 4096 B (ESP_LOGI/printf can overflow 2048 B on RISC-V/IDF v6.x)
+  const taskStackMigrated = sqlite
+    .prepare(
+      "UPDATE rtos_tasks SET stack_size = 4096 WHERE entry_fn IN ('blink_task_entry', 'hello_task_entry') AND stack_size < 4096"
+    )
+    .run();
+  if (taskStackMigrated.changes > 0) {
+    logger.info('db', 'Migrated BlinkTask/HelloTask stack_size to 4096 bytes', {
+      updated: taskStackMigrated.changes,
+    });
+  }
+
   // Idempotent migration: raise untouched legacy Studio partition headers (0x9000/0xF000/0x10000 -> 0x11000/0x17000/0x18000)
   // when all remaining partitions start >= 0x20000 so CONFIG_PARTITION_TABLE_OFFSET=0x10000 gives ample bootloader headroom on ESP32-P4/S3/C5/C6/C3.
   const allProjectRows = sqlite.prepare('SELECT id FROM projects').all() as Array<{ id: string }>;
@@ -507,7 +519,7 @@ export function seedDefaultProject(
         projectId,
         name: 'BlinkTask',
         coreAffinity: 0,
-        stackSize: 2048,
+        stackSize: 4096,
         priority: 2,
         entryFn: 'blink_task_entry',
         isStaticAlloc: false,
@@ -521,7 +533,7 @@ export function seedDefaultProject(
         projectId,
         name: 'HelloTask',
         coreAffinity: 0,
-        stackSize: 2048,
+        stackSize: 4096,
         priority: 2,
         entryFn: 'hello_task_entry',
         isStaticAlloc: false,

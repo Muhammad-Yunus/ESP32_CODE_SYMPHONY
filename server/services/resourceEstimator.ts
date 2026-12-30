@@ -394,10 +394,10 @@ export function computeEstimatesAndWarnings(input: {
     const revLessV3 = getKconfig('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y';
     warnings.push({
       id: 'clock-p4-rev-v3',
-      severity: revLessV3 ? 'warning' : 'info',
+      severity: revLessV3 ? 'error' : 'info',
       area: 'clock',
       message: revLessV3
-        ? '400MHz is rated for ESP32-P4 v3.x+ silicon; set CPU clock to 360MHz when targeting rev v1.0/v1.3 (CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y).'
+        ? 'FATAL CONFLICT: 400MHz crashes ESP32-P4 rev < v3.0 at boot (rtc_clk_cpu_freq_mhz_to_config(400) assert at clk.c:105). Codegen auto-clamps to 360MHz while CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y.'
         : 'ESP32-P4 400MHz requires rev v3.x+ silicon (early v1.0/v1.3 boards run safely at 360MHz with CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y).',
     });
   }

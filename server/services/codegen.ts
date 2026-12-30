@@ -294,18 +294,20 @@ function buildArtifactsWithMeta(
   }
   setLocked('CONFIG_XTAL_FREQ', String(clockConfig.xtalMhz));
 
-  // CPU frequency
+  // CPU frequency — ESP32-P4 rev < v3.0 (v1.0/v1.3) only supports CPLL 90/180/360 MHz; 400 MHz triggers assert in esp_clk_init (clk.c:105)
   const p4RevLessV3 =
     project.chipTarget === 'esp32p4' && sdkMap.get('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y';
-  setLocked(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_${clockConfig.cpuFreqMhz}`, 'y');
-  setLocked('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ', String(clockConfig.cpuFreqMhz));
-  if (project.chipTarget === 'esp32p4' && clockConfig.cpuFreqMhz >= 400) {
+  const effectiveCpuFreqMhz =
+    p4RevLessV3 && clockConfig.cpuFreqMhz >= 400 ? 360 : clockConfig.cpuFreqMhz;
+  setLocked(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_${effectiveCpuFreqMhz}`, 'y');
+  setLocked('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ', String(effectiveCpuFreqMhz));
+  if (p4RevLessV3 && clockConfig.cpuFreqMhz >= 400) {
+    addNote(
+      '# Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz because CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y (prevents rtc_clk_cpu_freq_mhz_to_config(400) assert crash at clk.c:105 on rev v1.0/v1.3)'
+    );
+  } else if (project.chipTarget === 'esp32p4' && effectiveCpuFreqMhz >= 400) {
     setLocked('CONFIG_IDF_EXPERIMENTAL_FEATURES', 'y');
-    if (p4RevLessV3) {
-      addNote('# WARNING: ESP32-P4 400MHz is rated for v3.x+ silicon; rev v1.0/v1.3 boards should use 360MHz');
-    } else {
-      addNote('# Enabled CONFIG_IDF_EXPERIMENTAL_FEATURES=y for ESP32-P4 400MHz clock on IDF v5.x');
-    }
+    addNote('# Enabled CONFIG_IDF_EXPERIMENTAL_FEATURES=y for ESP32-P4 400MHz clock on IDF v5.x');
   }
   if (project.chipTarget !== 'esp32p4') {
     if (sdkMap.has('CONFIG_ESP32P4_SELECTS_REV_LESS_V3')) {
@@ -860,7 +862,7 @@ ${pinDefines.join('\n')}
 
 // Clock Tree Reference (Actual root clocks calibrated by ESP-IDF bootloader)
 #define STUDIO_XTAL_MHZ       ${clockConfig.xtalMhz}
-#define STUDIO_CPU_FREQ_MHZ   ${clockConfig.cpuFreqMhz}
+#define STUDIO_CPU_FREQ_MHZ   ${effectiveCpuFreqMhz}
 #define STUDIO_APB_FREQ_MHZ   ${clockConfig.apbFreqMhz}
 
 esp_err_t studio_board_init(void);
@@ -1099,7 +1101,11 @@ ${skippedGpioComments.length > 0 ? skippedGpioComments.join('\n') + '\n\n' : ''}
             !isInputOnly && (p.pullMode === 'pulldown' || p.pullMode === 'pullup_pulldown')
               ? 'GPIO_PULLDOWN_ENABLE'
               : 'GPIO_PULLDOWN_DISABLE';
-          return `    // GPIO${p.gpioNum} -> ${p.signal} (${p.peripheral})${isInputOnly ? ' [INPUT-ONLY: no internal pull/drive]' : ''}
+          const resetCall =
+            p.peripheral === 'GPIO'
+              ? `\n    ESP_ERROR_CHECK(gpio_reset_pin(GPIO_NUM_${p.gpioNum}));`
+              : '';
+          return `    // GPIO${p.gpioNum} -> ${p.signal} (${p.peripheral})${isInputOnly ? ' [INPUT-ONLY: no internal pull/drive]' : ''}${resetCall}
     io_conf.pin_bit_mask = (1ULL << GPIO_NUM_${p.gpioNum});
     io_conf.mode = ${modeEnum};
     io_conf.pull_up_en = ${pullUp};
@@ -1485,8 +1491,8 @@ idf.py -p <PORT> flash monitor
 
 ## ESP32-P4 Silicon Revision (v1.0 / v1.3 vs v3.1+)
 Espressif keeps pre-v3.0 (\`v0.x / v1.0 / v1.3\`) and production (\`v3.1+\`) ESP32-P4 chips as separate compile-time targets:
-- **Current config:** ${p4RevLessV3 ? '`v1.0 / v1.3 (< v3.0)` (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`)' : '`v3.1+ (Latest Gen)` (default)'}
-- **Switching revisions:** Change **Silicon Revision** in **Project Manager → Project Settings** (or toggle \`CONFIG_ESP32P4_SELECTS_REV_LESS_V3\`), regenerate, then run:
+- **Current config:** ${p4RevLessV3 ? '`v1.0 / v1.3 (< v3.0)` (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`, max **360 MHz**)' : '`v3.1+ (Latest Gen)` (default, up to **400 MHz**)'}
+- **Switching revisions:** Change **Silicon Revision** in **Project Manager → Project Settings** (or toggle \`CONFIG_ESP32P4_SELECTS_REV_LESS_V3\`), regenerate, then run (clears stale \`sdkconfig\`):
 
 \`\`\`bash
 idf.py fullclean
@@ -1614,6 +1620,20 @@ export function auditProjectAlignment(
         message: `ESP32-P4 bootloader slot is only 0x${(tableOff - blStart).toString(16).toUpperCase()} bytes; raise nvs offset to >= 0x011000 (partition table @ 0x10000).`,
       });
     }
+  }
+
+  // Prevent fatal ESP32-P4 rev < v3.0 + 400MHz boot crash (assert failed: esp_clk_init clk.c:105)
+  if (
+    /^CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y$/m.test(sdkText) &&
+    (/^CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=400$/m.test(sdkText) ||
+      /^CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y$/m.test(sdkText))
+  ) {
+    issues.push({
+      severity: 'error',
+      code: 'p4-rev-clock-conflict',
+      message:
+        'CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y conflicts with 400MHz CPU clock (triggers rtc_clk_cpu_freq_mhz_to_config(400) assert at clk.c:105 on rev v1.0/v1.3). Use 360MHz.',
+    });
   }
 
   // Verify protected UART0/USB/SDIO pins are never passed to gpio_config()
