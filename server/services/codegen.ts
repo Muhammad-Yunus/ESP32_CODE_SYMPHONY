@@ -315,10 +315,74 @@ function buildArtifactsWithMeta(
   setLocked(`CONFIG_ESPTOOLPY_FLASHFREQ_${safeFlashFreq}M`, 'y');
   setLocked(`CONFIG_ESPTOOLPY_FLASHMODE_${clockConfig.flashMode.toUpperCase()}`, 'y');
 
-  // Partition table
+  // Partition table & bootloader-safe offset (prevents ESP32-P4/IDF v6.1 bootloader overflow > 0x6000)
+  const bootloaderFlashOffset = project.chipTarget === 'esp32' ? 0x1000 : 0x2000;
+  const partOffsets = partitions
+    .map((p) => parseInt(p.offsetHex, 16))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const minPartOffset = partOffsets.length > 0 ? Math.min(...partOffsets) : 0x11000;
+  const maxSafeTableOffset = Math.floor((minPartOffset - 0x1000) / 0x1000) * 0x1000;
+  const preferredTableOffset =
+    maxSafeTableOffset >= 0x10000
+      ? 0x10000
+      : maxSafeTableOffset >= 0xc000
+      ? 0xc000
+      : Math.max(0x8000, maxSafeTableOffset);
+  const rawTableOffset = sdkMap.get('CONFIG_PARTITION_TABLE_OFFSET');
+  let resolvedTableOffset = preferredTableOffset;
+  if (rawTableOffset) {
+    const parsedTableOffset = /^0x[0-9a-fA-F]+$/i.test(rawTableOffset.trim())
+      ? parseInt(rawTableOffset.trim(), 16)
+      : parseInt(rawTableOffset.trim(), 10);
+    if (
+      Number.isFinite(parsedTableOffset) &&
+      parsedTableOffset >= 0x8000 &&
+      parsedTableOffset % 0x1000 === 0
+    ) {
+      if (parsedTableOffset <= maxSafeTableOffset) {
+        resolvedTableOffset = parsedTableOffset;
+      } else {
+        resolvedTableOffset = Math.max(0x8000, maxSafeTableOffset);
+        addNote(
+          `# Clamped CONFIG_PARTITION_TABLE_OFFSET to 0x${resolvedTableOffset.toString(16).toUpperCase()} so partition table does not overlap first partition at 0x${minPartOffset.toString(16).toUpperCase()}`
+        );
+      }
+    } else {
+      addNote(
+        `# Ignored invalid CONFIG_PARTITION_TABLE_OFFSET="${rawTableOffset}", using 0x${resolvedTableOffset.toString(16).toUpperCase()}`
+      );
+    }
+  }
+  const tableOffsetHex = `0x${resolvedTableOffset.toString(16).toUpperCase()}`;
   setLocked('CONFIG_PARTITION_TABLE_CUSTOM', 'y');
   setLocked('CONFIG_PARTITION_TABLE_CUSTOM_FILENAME', '"partitions.csv"');
   setLocked('CONFIG_PARTITION_TABLE_FILENAME', '"partitions.csv"');
+  sdkMap.set('CONFIG_PARTITION_TABLE_OFFSET', tableOffsetHex);
+
+  // Default 2nd-stage bootloader to -Os (size optimization) unless explicitly overridden
+  const hasExplicitBootOpt =
+    sdkMap.has('CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION') ||
+    sdkMap.has('CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE') ||
+    sdkMap.has('CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_DEBUG') ||
+    sdkMap.has('CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_PERF');
+  if (!hasExplicitBootOpt) {
+    sdkMap.set('CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE', 'y');
+  }
+
+  // Guardrail for legacy unmigrated 0x9000 partition tables on ESP32-P4 (0x2000 bootloader offset)
+  const bootloaderSlotBytes = resolvedTableOffset - bootloaderFlashOffset;
+  if (project.chipTarget === 'esp32p4' && bootloaderSlotBytes < 0x8000) {
+    addNote(
+      `# WARNING: First partition at 0x${minPartOffset.toString(16).toUpperCase()} limits ESP32-P4 bootloader slot to 0x${bootloaderSlotBytes.toString(16).toUpperCase()} bytes. Move nvs to >= 0x011000 (table @ 0x10000) to prevent IDF v6.x overflow.`
+    );
+    const hasExplicitBootLog =
+      sdkMap.has('CONFIG_BOOTLOADER_LOG_LEVEL') ||
+      Array.from(sdkMap.keys()).some((k) => k.startsWith('CONFIG_BOOTLOADER_LOG_LEVEL_'));
+    if (!hasExplicitBootLog) {
+      sdkMap.set('CONFIG_BOOTLOADER_LOG_LEVEL_WARN', 'y');
+      addNote('# Set CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y to keep ESP32-P4 bootloader compact on tight 0x8000 layout');
+    }
+  }
 
   // RTC slow clock source (mutually exclusive)
   if (clockConfig.rtcSlowSrc === 'XTAL_32K') {
@@ -378,7 +442,7 @@ function buildArtifactsWithMeta(
     if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
       addNote(`# Disabled CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG (unavailable on ${profile.shortName})`);
     }
-    sdkMap.set('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG', 'n');
+    sdkMap.delete('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG');
   } else if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
     sdkMap.set('CONFIG_ESP_CONSOLE_UART_DEFAULT', 'n');
     sdkMap.set('CONFIG_ESP_CONSOLE_UART_CUSTOM', 'n');
@@ -432,7 +496,11 @@ function buildArtifactsWithMeta(
   // Enforce Wi-Fi capability & parent-child gating
   const wifiEnabled = profile.wireless.internalRadio && sdkMap.get('CONFIG_ESP_WIFI_ENABLED') === 'y';
   if (!wifiEnabled) {
-    sdkMap.set('CONFIG_ESP_WIFI_ENABLED', 'n');
+    if (profile.wireless.internalRadio) {
+      sdkMap.set('CONFIG_ESP_WIFI_ENABLED', 'n');
+    } else {
+      sdkMap.delete('CONFIG_ESP_WIFI_ENABLED');
+    }
     for (const k of [
       'CONFIG_ESP_WIFI_SOFTAP_SUPPORT',
       'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE',
@@ -472,9 +540,14 @@ function buildArtifactsWithMeta(
       sdkMap.set('CONFIG_BT_BLUEDROID_ENABLED', 'n');
     }
   } else {
-    sdkMap.set('CONFIG_BT_ENABLED', 'n');
-    sdkMap.set('CONFIG_BT_NIMBLE_ENABLED', 'n');
-    sdkMap.set('CONFIG_BT_BLUEDROID_ENABLED', 'n');
+    if (profile.wireless.internalRadio) {
+      sdkMap.set('CONFIG_BT_ENABLED', 'n');
+    } else {
+      sdkMap.delete('CONFIG_BT_ENABLED');
+    }
+    // Never emit both BT_HOST choice symbols as =n (triggers IDF v6.1 "BT_HOST has all choice symbols disabled")
+    sdkMap.delete('CONFIG_BT_NIMBLE_ENABLED');
+    sdkMap.delete('CONFIG_BT_BLUEDROID_ENABLED');
     for (const k of [
       'CONFIG_BT_NIMBLE_MAX_CONNECTIONS',
       'CONFIG_BT_NIMBLE_ROLE_CENTRAL',
@@ -486,20 +559,25 @@ function buildArtifactsWithMeta(
 
   // Enforce IEEE 802.15.4 / OpenThread capability & parent-child gating
   const ieee802154Enabled = profile.wireless.ieee802154 && sdkMap.get('CONFIG_IEEE802154_ENABLED') === 'y';
-  if (!ieee802154Enabled) {
+  if (!profile.wireless.ieee802154) {
+    // Delete on non-802.15.4 chips to avoid IDF v6.1 "not visible (disabled dependency)" notes
+    sdkMap.delete('CONFIG_IEEE802154_ENABLED');
+    sdkMap.delete('CONFIG_OPENTHREAD_ENABLED');
+    sdkMap.delete('CONFIG_OPENTHREAD_FTD');
+  } else if (!ieee802154Enabled) {
     sdkMap.set('CONFIG_IEEE802154_ENABLED', 'n');
-    sdkMap.set('CONFIG_OPENTHREAD_ENABLED', 'n');
+    sdkMap.delete('CONFIG_OPENTHREAD_ENABLED');
     sdkMap.delete('CONFIG_OPENTHREAD_FTD');
   } else if (sdkMap.get('CONFIG_OPENTHREAD_ENABLED') !== 'y') {
     sdkMap.delete('CONFIG_OPENTHREAD_FTD');
   }
   const openthreadEnabled = ieee802154Enabled && sdkMap.get('CONFIG_OPENTHREAD_ENABLED') === 'y';
 
-  // Enforce ESP-Hosted capability & parent-child gating (real espressif/esp-hosted-mcu symbols)
+  // Enforce ESP-Hosted capability & parent-child gating (symbols exist only when espressif/esp_hosted is active)
   const espHostedEnabled =
     profile.wireless.espHostedSupported && sdkMap.get('CONFIG_ESP_HOSTED_ENABLED') === 'y';
   if (!espHostedEnabled) {
-    sdkMap.set('CONFIG_ESP_HOSTED_ENABLED', 'n');
+    sdkMap.delete('CONFIG_ESP_HOSTED_ENABLED');
     sdkMap.delete('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE');
     sdkMap.delete('CONFIG_ESP_WIFI_REMOTE_ENABLED');
   } else if (sdkMap.get('CONFIG_ESP_WIFI_REMOTE_ENABLED') !== 'n') {
@@ -514,6 +592,8 @@ function buildArtifactsWithMeta(
       addNote('# Auto-enabled CONFIG_FREERTOS_USE_TICKLESS_IDLE=y required by CONFIG_PM_ENABLE');
     }
   } else {
+    // FREERTOS_USE_TICKLESS_IDLE is hidden when PM_ENABLE=n in IDF v6.x
+    sdkMap.delete('CONFIG_FREERTOS_USE_TICKLESS_IDLE');
     sdkMap.delete('CONFIG_PM_DFS_INIT_AUTO');
     sdkMap.delete('CONFIG_PM_PROFILING');
     sdkMap.delete('CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP');
@@ -625,9 +705,21 @@ project(${sanitizeCIdent(project.name)})
     `CONFIG_IDF_TARGET="${project.chipTarget}"`,
   ];
 
+  const bootLogLevelChoices: Record<string, string> = {
+    '0': 'CONFIG_BOOTLOADER_LOG_LEVEL_NONE',
+    '1': 'CONFIG_BOOTLOADER_LOG_LEVEL_ERROR',
+    '2': 'CONFIG_BOOTLOADER_LOG_LEVEL_WARN',
+    '3': 'CONFIG_BOOTLOADER_LOG_LEVEL_INFO',
+    '4': 'CONFIG_BOOTLOADER_LOG_LEVEL_DEBUG',
+    '5': 'CONFIG_BOOTLOADER_LOG_LEVEL_VERBOSE',
+  };
   for (const [key, val] of sdkMap.entries()) {
     const trimmed = val.trim();
     if (!trimmed) continue;
+    if (key === 'CONFIG_BOOTLOADER_LOG_LEVEL' && bootLogLevelChoices[trimmed]) {
+      orderedLines.push(`${bootLogLevelChoices[trimmed]}=y`);
+      continue;
+    }
     if (/^CONFIG_[A-Z0-9_]+$/.test(trimmed)) {
       orderedLines.push(`${trimmed}=y`);
     } else {
@@ -1466,6 +1558,34 @@ export function auditProjectAlignment(
       code: 'target-mismatch',
       message: `sdkconfig.defaults CONFIG_IDF_TARGET does not match ${state.project.chipTarget}`,
     });
+  }
+
+  // Verify partition table offset does not overlap first partition & provides safe bootloader headroom
+  const tableOffMatch = sdkText.match(/^CONFIG_PARTITION_TABLE_OFFSET=(0x[0-9a-fA-F]+|\d+)/m);
+  if (tableOffMatch && state.partitions.length > 0) {
+    const tableOff = /^0x/i.test(tableOffMatch[1])
+      ? parseInt(tableOffMatch[1], 16)
+      : parseInt(tableOffMatch[1], 10);
+    const minPartOff = Math.min(
+      ...state.partitions
+        .map((p) => parseInt(p.offsetHex, 16))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    if (Number.isFinite(tableOff) && Number.isFinite(minPartOff) && tableOff + 0x1000 > minPartOff) {
+      issues.push({
+        severity: 'error',
+        code: 'partition-table-overlap',
+        message: `CONFIG_PARTITION_TABLE_OFFSET=0x${tableOff.toString(16).toUpperCase()} overlaps first partition at 0x${minPartOff.toString(16).toUpperCase()}`,
+      });
+    }
+    const blStart = state.project.chipTarget === 'esp32' ? 0x1000 : 0x2000;
+    if (state.project.chipTarget === 'esp32p4' && tableOff - blStart < 0x8000) {
+      issues.push({
+        severity: 'warning',
+        code: 'bootloader-slot-small',
+        message: `ESP32-P4 bootloader slot is only 0x${(tableOff - blStart).toString(16).toUpperCase()} bytes; raise nvs offset to >= 0x011000 (partition table @ 0x10000).`,
+      });
+    }
   }
 
   // Verify protected UART0/USB/SDIO pins are never passed to gpio_config()

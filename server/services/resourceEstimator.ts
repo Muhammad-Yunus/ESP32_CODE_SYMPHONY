@@ -484,6 +484,22 @@ export function computeEstimatesAndWarnings(input: {
     });
   }
 
+  // Bootloader slot headroom check (especially critical on ESP32-P4 under ESP-IDF v6.x)
+  if (ranges.length > 0) {
+    const firstPartStart = ranges[0].start;
+    const maxTableOff = Math.floor((firstPartStart - 0x1000) / 0x1000) * 0x1000;
+    const bootloaderStart = profile.id === 'esp32' ? 0x1000 : 0x2000;
+    const bootloaderSlot = maxTableOff - bootloaderStart;
+    if (profile.id === 'esp32p4' && bootloaderSlot < 0x8000) {
+      warnings.push({
+        id: 'part-p4-bootloader-tight',
+        severity: 'warning',
+        area: 'partition',
+        message: `First partition at 0x${firstPartStart.toString(16).toUpperCase()} leaves only 0x${Math.max(0, bootloaderSlot).toString(16).toUpperCase()} bytes for ESP32-P4 bootloader. Move nvs to >= 0x011000 (partition table @ 0x10000) to avoid IDF v6.x overflow.`,
+      });
+    }
+  }
+
   if (flashUsedBytes > flashTotalBytes) {
     partitionAlignmentOk = false;
     warnings.push({

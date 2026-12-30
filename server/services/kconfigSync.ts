@@ -50,6 +50,15 @@ const KCONFIG_CHOICE_TO_PARENT: Record<string, string> = {
   CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_PERF: 'CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION',
 };
 
+const BOOTLOADER_LOG_CHOICE_VALUES: Record<string, string> = {
+  CONFIG_BOOTLOADER_LOG_LEVEL_NONE: '0',
+  CONFIG_BOOTLOADER_LOG_LEVEL_ERROR: '1',
+  CONFIG_BOOTLOADER_LOG_LEVEL_WARN: '2',
+  CONFIG_BOOTLOADER_LOG_LEVEL_INFO: '3',
+  CONFIG_BOOTLOADER_LOG_LEVEL_DEBUG: '4',
+  CONFIG_BOOTLOADER_LOG_LEVEL_VERBOSE: '5',
+};
+
 function deleteKconfig(projectId: string, key: string) {
   db.delete(schema.kconfigOverrides)
     .where(and(eq(schema.kconfigOverrides.projectId, projectId), eq(schema.kconfigOverrides.key, key)))
@@ -347,6 +356,18 @@ export function importSdkconfigText(
       return;
     }
 
+    const bootLogLevel = BOOTLOADER_LOG_CHOICE_VALUES[key];
+    if (bootLogLevel !== undefined) {
+      if (val === 'y') {
+        stageDelete(key);
+        stageUpsert('CONFIG_BOOTLOADER_LOG_LEVEL', bootLogLevel);
+        importedKeys++;
+      } else {
+        stageDelete(key);
+      }
+      return;
+    }
+
     // Keep compiler optimization mutually exclusive inside UI boolean keys
     if (key === 'CONFIG_COMPILER_OPTIMIZATION_PERF' && val === 'y') {
       stageUpsert('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'n');
@@ -457,7 +478,7 @@ export function importPartitionsCsv(
   }> = [];
   const warnings: string[] = [];
   let skippedLines = 0;
-  let rollingOffset = 0x9000;
+  let rollingOffset = 0x11000;
 
   lines.forEach((rawLine, idx) => {
     const lineNum = idx + 1;

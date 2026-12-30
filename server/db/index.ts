@@ -250,6 +250,38 @@ export function initDatabase() {
     });
   }
 
+  // Idempotent migration: raise untouched legacy Studio partition headers (0x9000/0xF000/0x10000 -> 0x11000/0x17000/0x18000)
+  // when all remaining partitions start >= 0x20000 so CONFIG_PARTITION_TABLE_OFFSET=0x10000 gives ample bootloader headroom on ESP32-P4/S3/C5/C6/C3.
+  const allProjectRows = sqlite.prepare('SELECT id FROM projects').all() as Array<{ id: string }>;
+  let migratedPartProjects = 0;
+  const txMigrateParts = sqlite.transaction(() => {
+    for (const row of allProjectRows) {
+      const parts = sqlite
+        .prepare('SELECT id, name, offset_hex AS offsetHex, size_bytes AS sizeBytes FROM partitions WHERE project_id = ?')
+        .all(row.id) as Array<{ id: string; name: string; offsetHex: string; sizeBytes: number }>;
+      const parseOff = (h: string) => parseInt(h, 16);
+      const nvs = parts.find((p) => p.name === 'nvs' && parseOff(p.offsetHex) === 0x9000 && p.sizeBytes === 24 * 1024);
+      const phy = parts.find((p) => p.name === 'phy_init' && parseOff(p.offsetHex) === 0xf000 && p.sizeBytes === 4 * 1024);
+      const ota = parts.find((p) => p.name === 'otadata' && parseOff(p.offsetHex) === 0x10000 && p.sizeBytes === 8 * 1024);
+      if (!nvs || !phy || !ota) continue;
+      const othersSafe = parts
+        .filter((p) => p.id !== nvs.id && p.id !== phy.id && p.id !== ota.id)
+        .every((p) => parseOff(p.offsetHex) >= 0x20000);
+      if (!othersSafe) continue;
+      const updPart = sqlite.prepare('UPDATE partitions SET offset_hex = ? WHERE id = ?');
+      updPart.run('0x011000', nvs.id);
+      updPart.run('0x017000', phy.id);
+      updPart.run('0x018000', ota.id);
+      migratedPartProjects++;
+    }
+  });
+  txMigrateParts();
+  if (migratedPartProjects > 0) {
+    logger.info('db', 'Migrated untouched legacy partition headers to bootloader-safe offsets (table @ 0x10000)', {
+      migratedProjects: migratedPartProjects,
+    });
+  }
+
   const existing = db.select().from(schema.projects).all();
   if (existing.length > 0) {
     // Re-anchor any foreign-OS workspace paths saved in app.sqlite (e.g. Linux DB opened on Windows)
@@ -275,10 +307,12 @@ export function uid(): string {
 }
 
 export function buildDefaultPartitions(projectId: string, flashSizeMb: number) {
+  // Leaves 0x10000 for the 4KB partition table (0xE000 / 56KB bootloader headroom on 0x2000-offset chips like ESP32-P4/S3/C5/C6/C3)
+  // while keeping app partitions aligned at 0x020000.
   const base = [
-    { name: 'nvs', type: 'data', subtype: 'nvs', offsetHex: '0x009000', sizeBytes: 24 * 1024, flags: '' },
-    { name: 'phy_init', type: 'data', subtype: 'phy', offsetHex: '0x00F000', sizeBytes: 4 * 1024, flags: '' },
-    { name: 'otadata', type: 'data', subtype: 'ota', offsetHex: '0x010000', sizeBytes: 8 * 1024, flags: '' },
+    { name: 'nvs', type: 'data', subtype: 'nvs', offsetHex: '0x011000', sizeBytes: 24 * 1024, flags: '' },
+    { name: 'phy_init', type: 'data', subtype: 'phy', offsetHex: '0x017000', sizeBytes: 4 * 1024, flags: '' },
+    { name: 'otadata', type: 'data', subtype: 'ota', offsetHex: '0x018000', sizeBytes: 8 * 1024, flags: '' },
   ];
 
   if (flashSizeMb <= 2) {
@@ -345,22 +379,15 @@ export function seedDefaultProject(
   const baseKconfigs: Array<{ key: string; value: string; category: string }> = [
     { key: 'CONFIG_FREERTOS_HZ', value: '1000', category: 'system' },
     { key: 'CONFIG_FREERTOS_UNICORE', value: profile.cores === 1 ? 'y' : 'n', category: 'system' },
-    { key: 'CONFIG_ESP_WIFI_ENABLED', value: 'n', category: 'wireless' },
-    { key: 'CONFIG_ESP_WIFI_SOFTAP_SUPPORT', value: 'n', category: 'wireless' },
-    { key: 'CONFIG_ESP_WIFI_ESPNOW', value: 'n', category: 'wireless' },
-    { key: 'CONFIG_BT_ENABLED', value: 'n', category: 'wireless' },
-    { key: 'CONFIG_BT_NIMBLE_ENABLED', value: 'n', category: 'wireless' },
-    { key: 'CONFIG_BT_BLUEDROID_ENABLED', value: 'n', category: 'wireless' },
     { key: 'CONFIG_PM_ENABLE', value: 'n', category: 'power' },
-    { key: 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', value: 'n', category: 'power' },
+    ...(profile.wireless.internalRadio
+      ? [
+          { key: 'CONFIG_ESP_WIFI_ENABLED', value: 'n', category: 'wireless' },
+          { key: 'CONFIG_BT_ENABLED', value: 'n', category: 'wireless' },
+        ]
+      : []),
     ...(profile.wireless.ieee802154
       ? [{ key: 'CONFIG_IEEE802154_ENABLED', value: 'n', category: 'wireless' }]
-      : []),
-    ...(!profile.wireless.internalRadio
-      ? [
-          { key: 'CONFIG_ESP_HOSTED_ENABLED', value: 'n', category: 'wireless' },
-          { key: 'CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', value: 'n', category: 'wireless' },
-        ]
       : []),
   ];
 
@@ -854,24 +881,32 @@ export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, 
     }
   };
 
+  const deleteKc = (key: string) => {
+    const found = overrides.find((o) => o.key === key);
+    if (found) {
+      db.delete(schema.kconfigOverrides).where(eq(schema.kconfigOverrides.id, found.id)).run();
+    }
+  };
+
   upsertKc('CONFIG_FREERTOS_UNICORE', profile.cores === 1 ? 'y' : 'n', 'system');
   if (!profile.wireless.ieee802154) {
-    upsertKc('CONFIG_IEEE802154_ENABLED', 'n', 'wireless');
-  } else if (!overrides.some((o) => o.key === 'CONFIG_IEEE802154_ENABLED')) {
-    upsertKc('CONFIG_IEEE802154_ENABLED', 'n', 'wireless');
+    deleteKc('CONFIG_IEEE802154_ENABLED');
+    deleteKc('CONFIG_OPENTHREAD_ENABLED');
+    deleteKc('CONFIG_OPENTHREAD_FTD');
   }
 
   if (!profile.wireless.internalRadio) {
-    upsertKc('CONFIG_ESP_WIFI_ENABLED', 'n', 'wireless');
-    upsertKc('CONFIG_ESP_WIFI_SOFTAP_SUPPORT', 'n', 'wireless');
-    upsertKc('CONFIG_ESP_WIFI_ESPNOW', 'n', 'wireless');
-    upsertKc('CONFIG_BT_ENABLED', 'n', 'wireless');
-    upsertKc('CONFIG_BT_NIMBLE_ENABLED', 'n', 'wireless');
-    upsertKc('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
-    } else {
-      upsertKc('CONFIG_ESP_HOSTED_ENABLED', 'n', 'wireless');
-      upsertKc('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', 'n', 'wireless');
-    }
+    deleteKc('CONFIG_ESP_WIFI_ENABLED');
+    deleteKc('CONFIG_ESP_WIFI_SOFTAP_SUPPORT');
+    deleteKc('CONFIG_ESP_WIFI_ESPNOW');
+    deleteKc('CONFIG_BT_ENABLED');
+    deleteKc('CONFIG_BT_NIMBLE_ENABLED');
+    deleteKc('CONFIG_BT_BLUEDROID_ENABLED');
+  } else {
+    deleteKc('CONFIG_ESP_HOSTED_ENABLED');
+    deleteKc('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE');
+    deleteKc('CONFIG_ESP_WIFI_REMOTE_ENABLED');
+  }
 
     // Remove ESP-Hosted managed components if switching to internal-radio chip
     if (profile.wireless.internalRadio) {

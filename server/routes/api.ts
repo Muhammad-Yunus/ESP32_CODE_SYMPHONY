@@ -555,10 +555,10 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       .orderBy(asc(schema.partitions.orderIndex))
       .all();
 
-    let nextOffset = 0x9000;
+    let nextOffset = 0x11000;
     if (existing.length > 0) {
       const lastEnd = Math.max(
-        ...existing.map((p) => (parseInt(p.offsetHex, 16) || 0x9000) + p.sizeBytes)
+        ...existing.map((p) => (parseInt(p.offsetHex, 16) || 0x11000) + p.sizeBytes)
       );
       const align = parsed.data.type === 'app' ? 0x10000 : 0x1000;
       nextOffset = Math.ceil(lastEnd / align) * align;

@@ -19,7 +19,7 @@ export function ReverseSyncModal({ open, workspacePath, onClose, onImport }: Rev
   const placeholder =
     kind === 'sdkconfig'
       ? `CONFIG_IDF_TARGET="esp32s3"\nCONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_SPIRAM=y\nCONFIG_SPIRAM_MODE_OCT=y\nCONFIG_LWIP_MAX_SOCKETS=16`
-      : `# Name, Type, SubType, Offset, Size, Flags\nnvs, data, nvs, 0x9000, 24K,\nphy_init, data, phy, 0xf000, 4K,\notadata, data, ota, 0x10000, 8K,\nfactory, app, factory, 0x20000, 2M,\nspiffs, data, spiffs, 0x220000, 1M,`;
+      : `# Name, Type, SubType, Offset, Size, Flags\nnvs, data, nvs, 0x11000, 24K,\nphy_init, data, phy, 0x17000, 4K,\notadata, data, ota, 0x18000, 8K,\nfactory, app, factory, 0x20000, 2M,\nspiffs, data, spiffs, 0x220000, 1M,`;
 
   const handleSubmit = async (fromWorkspace = false) => {
     if (!fromWorkspace && !content.trim()) {

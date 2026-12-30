@@ -578,7 +578,7 @@ export function NewProjectModal({
                     placeholder={
                       importKind === 'sdkconfig'
                         ? 'CONFIG_ESP_WIFI_ENABLED=y\nCONFIG_PM_ENABLE=y\nCONFIG_FREERTOS_HZ=1000'
-                        : 'nvs, data, nvs, 0x9000, 24K,\notadata, data, ota, 0xf000, 8K,\nfactory, app, factory, 0x10000, 2M,'
+                        : 'nvs, data, nvs, 0x11000, 24K,\nphy_init, data, phy, 0x17000, 4K,\notadata, data, ota, 0x18000, 8K,\nfactory, app, factory, 0x20000, 2M,'
                     }
                     className="nb-input w-full font-mono text-[11px] bg-white"
                   />

@@ -170,6 +170,19 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
         defaultValue: 'y',
         dbCategory: 'system',
       },
+      {
+        key: 'CONFIG_PARTITION_TABLE_OFFSET',
+        label: 'Partition Table Flash Offset',
+        description: 'Must be 4KB aligned and below the first partition. 0x10000 gives 56KB bootloader headroom on ESP32-P4/S3/C5/C6/C3.',
+        type: 'enum',
+        defaultValue: '0x10000',
+        dbCategory: 'system',
+        options: [
+          { label: '0x8000 (legacy 24KB slot)', value: '0x8000' },
+          { label: '0xC000 (40KB slot)', value: '0xC000' },
+          { label: '0x10000 (56KB slot, recommended)', value: '0x10000' },
+        ],
+      },
     ],
   },
   {
