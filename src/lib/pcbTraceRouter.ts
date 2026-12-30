@@ -18,7 +18,7 @@ export interface RoutedTrace {
 const EPS = 0.01;
 const MIN_LANE_GAP = 10.5;
 const MIN_BADGE_GAP_SIDE = 6;
-const MIN_BADGE_GAP_VERT = 10;
+const MIN_BADGE_GAP_VERT = 6;
 const MIN_BADGE_GAP_HORIZ = 12;
 
 function round2(n: number): number {
@@ -30,7 +30,7 @@ export function getBadgeDimensions(
   cfg?: BoardVisualConfig
 ): { w: number; h: number; vertical: boolean } {
   if (side === 'bottom' && cfg?.verticalBottomBadges) {
-    return { w: 40, h: 215, vertical: true };
+    return { w: 36, h: 215, vertical: true };
   }
   if (side === 'top' || side === 'bottom') {
     return { w: 196, h: 38, vertical: false };
@@ -263,7 +263,22 @@ function routeSide(
   const enforce45 = side === 'bottom' && Boolean(cfg.verticalBottomBadges);
 
   // Order pins monotonically along the header axis so traces never cross!
-  const sorted = [...pins].sort((a, b) => (isHorizontalSide ? a.y - b.y : a.x - b.x));
+  const sorted = [...pins].sort((a, b) => {
+    const primary = isHorizontalSide ? a.y - b.y : a.x - b.x;
+    if (Math.abs(primary) > 0.25) return primary;
+    if (isHorizontalSide) {
+      if (a.exitSide === 'up' && b.exitSide !== 'up') return -1;
+      if (b.exitSide === 'up' && a.exitSide !== 'up') return 1;
+      if (a.exitSide === 'down' && b.exitSide !== 'down') return 1;
+      if (b.exitSide === 'down' && a.exitSide !== 'down') return -1;
+      return side === 'left' ? b.x - a.x : a.x - b.x;
+    }
+    if (a.exitSide === 'left' && b.exitSide !== 'left') return -1;
+    if (b.exitSide === 'left' && a.exitSide !== 'left') return 1;
+    if (a.exitSide === 'right' && b.exitSide !== 'right') return 1;
+    if (b.exitSide === 'right' && a.exitSide !== 'right') return -1;
+    return a.y - b.y;
+  });
 
   const minStep = isHorizontalSide
     ? badgeH + MIN_BADGE_GAP_SIDE
@@ -290,6 +305,21 @@ function routeSide(
       x: round2(cfg.imgRect.x + (pin.x / 100) * cfg.imgRect.w),
       y: round2(cfg.imgRect.y + (pin.y / 100) * cfg.imgRect.h),
     };
+    let routeStart: Point = pad;
+    // Escape inner-row pins diagonally between adjacent outer pads on dual-row headers
+    if (pin.innerRow && pin.exitSide) {
+      if (isHorizontalSide) {
+        const dxDir = side === 'left' ? -1 : 1;
+        const dyDir = pin.exitSide === 'up' ? -1 : 1;
+        const esc = 9.5;
+        routeStart = { x: round2(pad.x + dxDir * esc), y: round2(pad.y + dyDir * esc) };
+      } else {
+        const dyDir = side === 'top' ? -1 : 1;
+        const dxDir = pin.exitSide === 'left' ? -1 : 1;
+        const esc = 8.0;
+        routeStart = { x: round2(pad.x + dxDir * esc), y: round2(pad.y + dyDir * esc) };
+      }
+    }
     const center = centerMap.get(pin.gpio)!;
     let badgeRect: { x: number; y: number; w: number; h: number };
     let anchor: Point;
@@ -308,7 +338,7 @@ function routeSide(
       anchor = { x: round2(center), y: badgeRect.y };
     }
 
-    return { pin, pad, badgeRect, anchor };
+    return { pin, pad, routeStart, badgeRect, anchor };
   });
 
   const results: RoutedTrace[] = [];
@@ -317,7 +347,7 @@ function routeSide(
   const n = entries.length;
   const distSpan = Math.min(
     ...entries.map((e) =>
-      isHorizontalSide ? Math.abs(e.anchor.x - e.pad.x) : Math.abs(e.anchor.y - e.pad.y)
+      isHorizontalSide ? Math.abs(e.anchor.x - e.routeStart.x) : Math.abs(e.anchor.y - e.routeStart.y)
     )
   );
   const safeBase = Math.max(14, Math.min(48, distSpan * 0.2));
@@ -328,22 +358,29 @@ function routeSide(
   const downRank = new Map<number, number>();
   let uIdx = 0;
   for (const e of entries) {
-    const delta = isHorizontalSide ? e.anchor.y - e.pad.y : e.anchor.x - e.pad.x;
+    const delta = isHorizontalSide ? e.anchor.y - e.routeStart.y : e.anchor.x - e.routeStart.x;
     if (delta < -0.75) upRank.set(e.pin.gpio, uIdx++);
   }
   let dIdx = 0;
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
-    const delta = isHorizontalSide ? e.anchor.y - e.pad.y : e.anchor.x - e.pad.x;
+    const delta = isHorizontalSide ? e.anchor.y - e.routeStart.y : e.anchor.x - e.routeStart.x;
     if (delta > 0.75) downRank.set(e.pin.gpio, dIdx++);
   }
+
+  const withPadPrefix = (pad: Point, routeStart: Point, rest: Point[]): Point[] => {
+    if (Math.abs(pad.x - routeStart.x) < EPS && Math.abs(pad.y - routeStart.y) < EPS) {
+      return rest;
+    }
+    return simplify([pad, ...rest]);
+  };
 
   for (let idx = 0; idx < entries.length; idx++) {
     const e = entries[idx];
     const totalSpan = isHorizontalSide
-      ? Math.abs(e.anchor.x - e.pad.x)
-      : Math.abs(e.anchor.y - e.pad.y);
-    const delta = isHorizontalSide ? e.anchor.y - e.pad.y : e.anchor.x - e.pad.x;
+      ? Math.abs(e.anchor.x - e.routeStart.x)
+      : Math.abs(e.anchor.y - e.routeStart.y);
+    const delta = isHorizontalSide ? e.anchor.y - e.routeStart.y : e.anchor.x - e.routeStart.x;
     const ad = Math.abs(delta);
 
     const rank = delta < 0 ? (upRank.get(e.pin.gpio) ?? 0) : (downRank.get(e.pin.gpio) ?? 0);
@@ -370,27 +407,35 @@ function routeSide(
 
     // Fallback path: always try 45° first if possible
     const fallbackMode: '45' | '90' = ad <= totalSpan - 18 ? '45' : '90';
-    let bestPath: Point[] = isHorizontalSide
-      ? buildHorizontalTrace(
-          e.pad,
-          e.anchor,
-          side,
-          fallbackMode,
-          fallbackMode === '45' ? preferred45 : preferred90
-        )
-      : buildVerticalTrace(
-          e.pad,
-          e.anchor,
-          side,
-          fallbackMode,
-          fallbackMode === '45' ? preferred45 : preferred90
-        );
+    let bestPath: Point[] = withPadPrefix(
+      e.pad,
+      e.routeStart,
+      isHorizontalSide
+        ? buildHorizontalTrace(
+            e.routeStart,
+            e.anchor,
+            side,
+            fallbackMode,
+            fallbackMode === '45' ? preferred45 : preferred90
+          )
+        : buildVerticalTrace(
+            e.routeStart,
+            e.anchor,
+            side,
+            fallbackMode,
+            fallbackMode === '45' ? preferred45 : preferred90
+          )
+    );
     let bestScore = -1;
 
     for (const cand of candidates) {
-      const path = isHorizontalSide
-        ? buildHorizontalTrace(e.pad, e.anchor, side, cand.mode, cand.dist)
-        : buildVerticalTrace(e.pad, e.anchor, side, cand.mode, cand.dist);
+      const path = withPadPrefix(
+        e.pad,
+        e.routeStart,
+        isHorizontalSide
+          ? buildHorizontalTrace(e.routeStart, e.anchor, side, cand.mode, cand.dist)
+          : buildVerticalTrace(e.routeStart, e.anchor, side, cand.mode, cand.dist)
+      );
 
       let minD = Infinity;
       for (const prev of placedPaths) {

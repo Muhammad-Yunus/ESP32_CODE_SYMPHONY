@@ -330,6 +330,24 @@
       ]
     },
     {
+      "gpio": 10,
+      "label": "GPIO10",
+      "side": "right",
+      "order": 10,
+      "functions": [
+        "GPIO"
+      ]
+    },
+    {
+      "gpio": 11,
+      "label": "GPIO11",
+      "side": "right",
+      "order": 11,
+      "functions": [
+        "GPIO"
+      ]
+    },
+    {
       "gpio": 12,
       "label": "GPIO12",
       "side": "right",
@@ -404,6 +422,47 @@
         "GPIO",
         "SPI2_MOSI",
         "SDIO_CLK"
+      ]
+    },
+    {
+      "gpio": 20,
+      "label": "GPIO20",
+      "side": "left",
+      "order": 10,
+      "functions": [
+        "GPIO",
+        "SDIO_DATA0",
+        "SPI2_CS"
+      ]
+    },
+    {
+      "gpio": 21,
+      "label": "GPIO21",
+      "side": "left",
+      "order": 11,
+      "functions": [
+        "GPIO",
+        "SDIO_DATA1"
+      ]
+    },
+    {
+      "gpio": 22,
+      "label": "GPIO22",
+      "side": "left",
+      "order": 12,
+      "functions": [
+        "GPIO",
+        "SDIO_DATA2"
+      ]
+    },
+    {
+      "gpio": 23,
+      "label": "GPIO23",
+      "side": "left",
+      "order": 13,
+      "functions": [
+        "GPIO",
+        "SDIO_DATA3"
       ]
     }
   ],

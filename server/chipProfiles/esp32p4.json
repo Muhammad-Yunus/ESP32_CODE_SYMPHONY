@@ -140,10 +140,19 @@
           "isRtcWakeup": true
         },
         {
-          "gpioNum": 16,
+          "gpioNum": 20,
           "peripheral": "ADC1",
-          "signal": "ADC1_CH0",
+          "signal": "ADC1_CH4",
           "ioMode": "analog",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 32,
+          "peripheral": "LEDC",
+          "signal": "LEDC_PWM0",
+          "ioMode": "output",
           "pullMode": "none",
           "driveStrength": 2,
           "isRtcWakeup": false
@@ -224,10 +233,19 @@
           "isRtcWakeup": true
         },
         {
-          "gpioNum": 16,
+          "gpioNum": 20,
           "peripheral": "ADC1",
-          "signal": "ADC1_CH0",
+          "signal": "ADC1_CH4",
           "ioMode": "analog",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 32,
+          "peripheral": "LEDC",
+          "signal": "LEDC_PWM0",
+          "ioMode": "output",
           "pullMode": "none",
           "driveStrength": 2,
           "isRtcWakeup": false
@@ -272,7 +290,7 @@
       "functions": [
         "GPIO",
         "LP_GPIO0",
-        "TOUCH0"
+        "XTAL_32K_N"
       ]
     },
     {
@@ -284,38 +302,112 @@
       "functions": [
         "GPIO",
         "LP_GPIO1",
+        "XTAL_32K_P"
+      ]
+    },
+    {
+      "gpio": 2,
+      "label": "GPIO2",
+      "side": "left",
+      "order": 3,
+      "rtcIo": true,
+      "touch": 0,
+      "functions": [
+        "GPIO",
+        "LP_GPIO2",
+        "TOUCH0"
+      ]
+    },
+    {
+      "gpio": 3,
+      "label": "GPIO3",
+      "side": "left",
+      "order": 4,
+      "rtcIo": true,
+      "touch": 1,
+      "functions": [
+        "GPIO",
+        "LP_GPIO3",
         "TOUCH1"
+      ]
+    },
+    {
+      "gpio": 4,
+      "label": "GPIO4",
+      "side": "left",
+      "order": 5,
+      "rtcIo": true,
+      "touch": 2,
+      "functions": [
+        "GPIO",
+        "LP_GPIO4",
+        "TOUCH2"
+      ]
+    },
+    {
+      "gpio": 5,
+      "label": "GPIO5",
+      "side": "left",
+      "order": 6,
+      "rtcIo": true,
+      "touch": 3,
+      "functions": [
+        "GPIO",
+        "LP_GPIO5",
+        "TOUCH3"
+      ]
+    },
+    {
+      "gpio": 6,
+      "label": "GPIO6",
+      "side": "left",
+      "order": 7,
+      "rtcIo": true,
+      "touch": 4,
+      "functions": [
+        "GPIO",
+        "LP_GPIO6",
+        "TOUCH4",
+        "SPI2_HOLD"
       ]
     },
     {
       "gpio": 7,
       "label": "GPIO7",
       "side": "left",
-      "order": 3,
+      "order": 8,
       "rtcIo": true,
+      "touch": 5,
       "functions": [
         "GPIO",
         "I2C0_SDA",
-        "LP_I2C_SDA"
+        "LP_I2C_SDA",
+        "LP_GPIO7",
+        "TOUCH5",
+        "SPI2_CS"
       ]
     },
     {
       "gpio": 8,
       "label": "GPIO8",
       "side": "left",
-      "order": 4,
+      "order": 9,
       "rtcIo": true,
+      "touch": 6,
       "functions": [
         "GPIO",
         "I2C0_SCL",
-        "LP_I2C_SCL"
+        "LP_I2C_SCL",
+        "LP_GPIO8",
+        "TOUCH6",
+        "SPI2_MOSI"
       ]
     },
     {
       "gpio": 16,
       "label": "GPIO16",
       "side": "left",
-      "order": 5,
+      "order": 10,
       "adc": {
         "unit": "ADC1",
         "channel": 0
@@ -329,7 +421,7 @@
       "gpio": 17,
       "label": "GPIO17",
       "side": "left",
-      "order": 6,
+      "order": 11,
       "adc": {
         "unit": "ADC1",
         "channel": 1
@@ -343,62 +435,163 @@
       "gpio": 18,
       "label": "GPIO18",
       "side": "left",
-      "order": 7,
+      "order": 12,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 2
+      },
       "functions": [
         "GPIO",
         "HOSTED_CLK",
-        "SDIO_CLK"
+        "SDIO_CLK",
+        "ADC1_CH2"
       ]
     },
     {
       "gpio": 19,
       "label": "GPIO19",
       "side": "left",
-      "order": 8,
+      "order": 13,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 3
+      },
       "functions": [
         "GPIO",
         "HOSTED_CMD",
-        "SDIO_CMD"
+        "SDIO_CMD",
+        "ADC1_CH3"
       ]
     },
     {
       "gpio": 20,
       "label": "GPIO20",
       "side": "left",
-      "order": 9,
+      "order": 14,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 4
+      },
       "functions": [
         "GPIO",
+        "ADC1_CH4",
         "SPI2_MOSI",
         "LEDC_PWM0"
+      ]
+    },
+    {
+      "gpio": 21,
+      "label": "GPIO21",
+      "side": "left",
+      "order": 15,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 5
+      },
+      "functions": [
+        "GPIO",
+        "ADC1_CH5",
+        "SPI2_MISO"
+      ]
+    },
+    {
+      "gpio": 22,
+      "label": "GPIO22",
+      "side": "left",
+      "order": 16,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 6
+      },
+      "functions": [
+        "GPIO",
+        "ADC1_CH6",
+        "SPI2_SCK"
+      ]
+    },
+    {
+      "gpio": 23,
+      "label": "GPIO23",
+      "side": "left",
+      "order": 17,
+      "adc": {
+        "unit": "ADC1",
+        "channel": 7
+      },
+      "functions": [
+        "GPIO",
+        "ADC1_CH7"
       ]
     },
     {
       "gpio": 24,
       "label": "GPIO24",
       "side": "right",
-      "order": 9,
+      "order": 17,
       "usbJtag": true,
       "functions": [
         "GPIO",
-        "USB_JTAG_D-"
+        "USB_D-",
+        "USB1P1_N0"
       ]
     },
     {
       "gpio": 25,
       "label": "GPIO25",
       "side": "right",
-      "order": 8,
+      "order": 16,
       "usbJtag": true,
       "functions": [
         "GPIO",
-        "USB_JTAG_D+"
+        "USB_D+",
+        "USB1P1_P0"
+      ]
+    },
+    {
+      "gpio": 26,
+      "label": "GPIO26",
+      "side": "right",
+      "order": 15,
+      "functions": [
+        "GPIO",
+        "USB1P1_N1"
+      ]
+    },
+    {
+      "gpio": 27,
+      "label": "GPIO27",
+      "side": "right",
+      "order": 14,
+      "functions": [
+        "GPIO",
+        "USB1P1_P1"
+      ]
+    },
+    {
+      "gpio": 32,
+      "label": "GPIO32",
+      "side": "right",
+      "order": 13,
+      "functions": [
+        "GPIO",
+        "LEDC_PWM0"
+      ]
+    },
+    {
+      "gpio": 33,
+      "label": "GPIO33",
+      "side": "right",
+      "order": 12,
+      "functions": [
+        "GPIO",
+        "LEDC_PWM1"
       ]
     },
     {
       "gpio": 35,
       "label": "GPIO35",
       "side": "right",
-      "order": 7,
+      "order": 11,
       "strapping": true,
       "strappingNote": "BOOT mode selector (pull LOW to enter download mode)",
       "functions": [
@@ -410,11 +603,12 @@
       "gpio": 36,
       "label": "GPIO36",
       "side": "right",
-      "order": 6,
+      "order": 10,
       "strapping": true,
-      "strappingNote": "Boot source strapping pin",
+      "strappingNote": "Boot mode strapping pin (check datasheet v0.7)",
       "functions": [
         "GPIO",
+        "BOOT",
         "JTAG_SEL"
       ]
     },
@@ -422,7 +616,9 @@
       "gpio": 37,
       "label": "GPIO37",
       "side": "right",
-      "order": 5,
+      "order": 9,
+      "strapping": true,
+      "strappingNote": "UART0_TXD & boot strapping pin",
       "functions": [
         "GPIO",
         "UART0_TXD"
@@ -432,10 +628,50 @@
       "gpio": 38,
       "label": "GPIO38",
       "side": "right",
-      "order": 4,
+      "order": 8,
+      "strapping": true,
+      "strappingNote": "UART0_RXD & boot strapping pin",
       "functions": [
         "GPIO",
         "UART0_RXD"
+      ]
+    },
+    {
+      "gpio": 45,
+      "label": "GPIO45",
+      "side": "right",
+      "order": 7,
+      "functions": [
+        "GPIO",
+        "LEDC_PWM2"
+      ]
+    },
+    {
+      "gpio": 46,
+      "label": "GPIO46",
+      "side": "right",
+      "order": 6,
+      "functions": [
+        "GPIO",
+        "LEDC_PWM3"
+      ]
+    },
+    {
+      "gpio": 47,
+      "label": "GPIO47",
+      "side": "right",
+      "order": 5,
+      "functions": [
+        "GPIO"
+      ]
+    },
+    {
+      "gpio": 48,
+      "label": "GPIO48",
+      "side": "right",
+      "order": 4,
+      "functions": [
+        "GPIO"
       ]
     },
     {
@@ -469,6 +705,34 @@
         "GPIO",
         "RMII_TXD0",
         "EMAC_TXD0"
+      ]
+    },
+    {
+      "gpio": 53,
+      "label": "GPIO53",
+      "side": "right",
+      "order": 18,
+      "adc": {
+        "unit": "ADC2",
+        "channel": 4
+      },
+      "functions": [
+        "GPIO",
+        "ADC2_CH4"
+      ]
+    },
+    {
+      "gpio": 54,
+      "label": "GPIO54",
+      "side": "right",
+      "order": 19,
+      "adc": {
+        "unit": "ADC2",
+        "channel": 5
+      },
+      "functions": [
+        "GPIO",
+        "ADC2_CH5"
       ]
     }
   ],

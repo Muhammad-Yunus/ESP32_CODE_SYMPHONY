@@ -43,30 +43,69 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 
 ## 📸 Screenshots
 
-### 1. Board Selector
-Filter development boards by MCU core architecture (Xtensa / RISC-V), wireless radio (Wi-Fi 4/6, Dual-Band, IEEE 802.15.4, ESP-Hosted), memory, and hardware features before launching a locked project context.
+<p align="center">
+  <img src="docs/pinout-view-esp32p4.png" alt="Pinout View — ESP32-P4-Function-EV-Board" width="100%" />
+  <br />
+  <sub><b>Pinout & Configuration (ESP32-P4-Function-EV-Board)</b> — Interactive PCB canvas with 45° routed traces, I2C0/ADC1/HOSTED pin mapping, and live inspector.</sub>
+</p>
 
-![Board Selector](docs/board-selector.png)
-
-### 2. Pinout & Configuration — DevBoard Pinout View
-Interactive development board viewer with scroll-to-zoom, drag-to-pan, 45° routed interconnect traces, peripheral color coding, strapping badges, and live pin configuration inspector.
-
-![Pinout View](docs/pinout-view.png)
-
-### 3. Pinout & Configuration — System View
-At-a-glance overview of static SRAM/PSRAM/DMA memory budget alongside every exposed peripheral, timer, wireless stack, and middleware pack for the active chip target.
-
-![System View](docs/system-view.png)
-
-### 4. Clock Configuration
-Real-time silicon clock tree schematic matching each ESP32 target (`BBPLL`, `CPLL`, `SPLL`, `MPLL`, `APLL`, `LP/RTC` domains) with interactive XTAL/CPU selectors, divider badges, and clean non-overlapping signal rails.
-
-![Clock Configuration](docs/clock-configuration.png)
-
-### 5. Project Manager
-Unified workspace manager for project settings (with locked target/name outside Board Selector), memory & partition tables, bootloader/flasher options, reverse-sync import, workspace sync, and `.zip` export.
-
-![Project Manager](docs/project-manager.png)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/project-workspace.png" alt="ESP-IDF Project Workspace" width="100%" />
+      <br />
+      <sub><b>Project Workspace</b> — Multi-target project hub with board previews, memory summary, and reverse-sync import.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/board-selector-s3.png" alt="Board Selector — XIAO ESP32-S3" width="100%" />
+      <br />
+      <sub><b>Board Selector (XIAO ESP32-S3)</b> — Filter boards by MCU architecture, wireless radio, memory, and hardware features.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/board-selector-p4.png" alt="Board Selector — ESP32-P4-Function-EV-Board" width="100%" />
+      <br />
+      <sub><b>Board Selector (ESP32-P4-Function-EV-Board)</b> — Dual-core HP RISC-V with 32 MB HEX PSRAM and ESP-Hosted Wi-Fi 6 companion.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/pinout-view-s3.png" alt="Pinout View — XIAO ESP32-S3" width="100%" />
+      <br />
+      <sub><b>Pinout View (XIAO ESP32-S3)</b> — Custom user pin labels (<code>LED_OUT</code>), active highlight colors, and generated C macro preview.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/system-view-c6.png" alt="System View — ESP32-C6" width="100%" />
+      <br />
+      <sub><b>System View (ESP32-C6)</b> — Static DRAM/PSRAM/DMA budget alongside active wireless, timer, and middleware packs.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/clock-configuration.png" alt="Clock Configuration — ESP32-S3" width="100%" />
+      <br />
+      <sub><b>Clock Configuration (ESP32-S3)</b> — Interactive silicon clock tree (<code>XTAL</code>, <code>BBPLL</code>, <code>APB</code>, <code>MSPI</code>, <code>RTC</code>) with zero-overlap rails.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/project-manager-settings.png" alt="Project Manager — Project Settings" width="100%" />
+      <br />
+      <sub><b>Project Manager — Settings</b> — Isolated workspace metadata, Flash/PSRAM sizing, reverse-sync import, and export controls.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/memory-partitions.png" alt="Project Manager — Memory & Partitions" width="100%" />
+      <br />
+      <sub><b>Project Manager — Memory &amp; Partitions</b> — Visual 16 MB partition map with 4 KB / 64 KB alignment validation and DRAM breakdown.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/code-generator-viewer.png" alt="Generated ESP-IDF Artifacts Viewer" width="75%" />
+      <br />
+      <sub><b>Code Generator — Generated ESP-IDF Artifacts</b> — Read-only IDE-style file explorer and syntax-highlighted code viewer with preserved <code>USER CODE</code> blocks.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -88,11 +127,16 @@ Unified workspace manager for project settings (with locked target/name outside 
 ```text
 .
 ├── docs/                           # README screenshots & visual documentation
-│   ├── board-selector.png
+│   ├── board-selector-p4.png
+│   ├── board-selector-s3.png
 │   ├── clock-configuration.png
-│   ├── pinout-view.png
-│   ├── project-manager.png
-│   └── system-view.png
+│   ├── code-generator-viewer.png
+│   ├── memory-partitions.png
+│   ├── pinout-view-esp32p4.png
+│   ├── pinout-view-s3.png
+│   ├── project-manager-settings.png
+│   ├── project-workspace.png
+│   └── system-view-c6.png
 ├── public/
 │   └── assets/
 │       └── boards/                 # Development board PCB images (JPEG)

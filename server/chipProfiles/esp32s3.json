@@ -501,9 +501,43 @@
       "touch": 14,
       "functions": [
         "GPIO",
-        "SPI2_SCK",
+        "SPI2_WP",
         "ADC2_CH3",
         "TOUCH14"
+      ]
+    },
+    {
+      "gpio": 15,
+      "label": "GPIO15",
+      "side": "right",
+      "order": 14,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC2",
+        "channel": 4
+      },
+      "functions": [
+        "GPIO",
+        "ADC2_CH4",
+        "XTAL_32K_P",
+        "UART0_RTS"
+      ]
+    },
+    {
+      "gpio": 16,
+      "label": "GPIO16",
+      "side": "right",
+      "order": 15,
+      "rtcIo": true,
+      "adc": {
+        "unit": "ADC2",
+        "channel": 5
+      },
+      "functions": [
+        "GPIO",
+        "ADC2_CH5",
+        "XTAL_32K_N",
+        "UART0_CTS"
       ]
     },
     {
@@ -625,6 +659,56 @@
       ]
     },
     {
+      "gpio": 38,
+      "label": "GPIO38",
+      "side": "left",
+      "order": 16,
+      "functions": [
+        "GPIO",
+        "FSPIWP"
+      ]
+    },
+    {
+      "gpio": 39,
+      "label": "GPIO39",
+      "side": "left",
+      "order": 17,
+      "functions": [
+        "GPIO",
+        "MTCK"
+      ]
+    },
+    {
+      "gpio": 40,
+      "label": "GPIO40",
+      "side": "left",
+      "order": 18,
+      "functions": [
+        "GPIO",
+        "MTDO"
+      ]
+    },
+    {
+      "gpio": 41,
+      "label": "GPIO41",
+      "side": "left",
+      "order": 19,
+      "functions": [
+        "GPIO",
+        "MTDI"
+      ]
+    },
+    {
+      "gpio": 42,
+      "label": "GPIO42",
+      "side": "left",
+      "order": 20,
+      "functions": [
+        "GPIO",
+        "MTMS"
+      ]
+    },
+    {
       "gpio": 43,
       "label": "GPIO43",
       "side": "right",
@@ -667,6 +751,16 @@
       "functions": [
         "GPIO",
         "LOG_STRAP"
+      ]
+    },
+    {
+      "gpio": 47,
+      "label": "GPIO47",
+      "side": "left",
+      "order": 21,
+      "functions": [
+        "GPIO",
+        "SPICLK_P"
       ]
     },
     {

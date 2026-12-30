@@ -286,7 +286,41 @@
       "functions": [
         "GPIO",
         "SPI2_MOSI",
+        "SDIO_DATA1",
         "MTDO"
+      ]
+    },
+    {
+      "gpio": 8,
+      "label": "GPIO8",
+      "side": "right",
+      "order": 9,
+      "functions": [
+        "GPIO",
+        "SDIO_DATA0",
+        "PAD_COMP0"
+      ]
+    },
+    {
+      "gpio": 9,
+      "label": "GPIO9",
+      "side": "right",
+      "order": 10,
+      "functions": [
+        "GPIO",
+        "SDIO_CLK",
+        "PAD_COMP1"
+      ]
+    },
+    {
+      "gpio": 10,
+      "label": "GPIO10",
+      "side": "right",
+      "order": 11,
+      "functions": [
+        "GPIO",
+        "SPI2_CS",
+        "SDIO_CMD"
       ]
     },
     {
@@ -317,7 +351,8 @@
       "usbJtag": true,
       "functions": [
         "GPIO",
-        "USB_D-"
+        "USB_D-",
+        "SDIO_DATA3"
       ]
     },
     {
@@ -328,7 +363,17 @@
       "usbJtag": true,
       "functions": [
         "GPIO",
-        "USB_D+"
+        "USB_D+",
+        "SDIO_DATA2"
+      ]
+    },
+    {
+      "gpio": 15,
+      "label": "GPIO15",
+      "side": "left",
+      "order": 9,
+      "functions": [
+        "GPIO"
       ]
     },
     {
@@ -354,6 +399,24 @@
       "functions": [
         "GPIO",
         "SPI2_CS"
+      ]
+    },
+    {
+      "gpio": 25,
+      "label": "GPIO25",
+      "side": "right",
+      "order": 12,
+      "functions": [
+        "GPIO"
+      ]
+    },
+    {
+      "gpio": 26,
+      "label": "GPIO26",
+      "side": "right",
+      "order": 13,
+      "functions": [
+        "GPIO"
       ]
     },
     {
