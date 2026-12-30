@@ -17,3 +17,10 @@ native/ESP32CodeSymphonyStudio.exe
 native/.icon-profile/
 native/ESP32CodeSymphony-profile/
 native/dist
+
+# Local SQLite runtime database & WAL/SHM sidecar files
+server/db/*.sqlite
+server/db/*.sqlite-shm
+server/db/*.sqlite-wal
+server/db/*.sqlite-journal
+
