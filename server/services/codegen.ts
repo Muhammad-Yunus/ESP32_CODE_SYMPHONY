@@ -153,11 +153,11 @@ function sanitizeCIdent(raw: string): string {
   return /^[0-9]/.test(clean) ? `_${clean}` : clean;
 }
 
-export function generateArtifacts(
+function buildArtifactsWithMeta(
   state: ProjectFullState,
   existingFilesOrMainC?: string | Record<string, string>,
   preserveUserCode = true
-): GeneratedArtifact[] {
+): { artifacts: GeneratedArtifact[]; kconfigAdjustments: string[] } {
   const {
     project,
     pins,
@@ -195,8 +195,11 @@ export function generateArtifacts(
   const preservedRootCmake = getPreserved('CMakeLists.txt');
   const preservedMainCmake = getPreserved('main/CMakeLists.txt');
 
-  // Normalize legacy/renamed Kconfig symbols to real ESP-IDF v5.x names
-  const normalizeKcKey = (rawKey: string): { key: string; note?: string } => {
+  // Normalize legacy/renamed Kconfig symbols to real ESP-IDF v5.x/v6.x names
+  const hasExplicitConsoleBaud = kconfigOverrides.some(
+    (ov) => ov.key === 'CONFIG_ESP_CONSOLE_UART_BAUDRATE'
+  );
+  const normalizeKcKey = (rawKey: string): { key: string | null; note?: string } => {
     if (rawKey === 'CONFIG_ESP_WIFI_WPA3_SAE') {
       return {
         key: 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE',
@@ -207,6 +210,24 @@ export function generateArtifacts(
       return {
         key: 'CONFIG_PM_PROFILING',
         note: '# Normalized CONFIG_PM_PROFILING_ENABLE -> CONFIG_PM_PROFILING (ESP-IDF v5)',
+      };
+    }
+    if (rawKey === 'CONFIG_ESP_HOSTED_SDIO_SUPPORT') {
+      return {
+        key: 'CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE',
+        note: '# Normalized CONFIG_ESP_HOSTED_SDIO_SUPPORT -> CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE (esp-hosted-mcu)',
+      };
+    }
+    if (rawKey === 'CONFIG_ESPTOOLPY_MONITOR_BAUD') {
+      if (hasExplicitConsoleBaud) {
+        return {
+          key: null,
+          note: '# Ignored deprecated CONFIG_ESPTOOLPY_MONITOR_BAUD (CONFIG_ESP_CONSOLE_UART_BAUDRATE already set)',
+        };
+      }
+      return {
+        key: 'CONFIG_ESP_CONSOLE_UART_BAUDRATE',
+        note: '# Normalized deprecated CONFIG_ESPTOOLPY_MONITOR_BAUD -> CONFIG_ESP_CONSOLE_UART_BAUDRATE (ESP-IDF v5+)',
       };
     }
     return { key: rawKey };
@@ -232,6 +253,7 @@ export function generateArtifacts(
     }
     const { key, note } = normalizeKcKey(ov.key);
     if (note) addNote(note);
+    if (!key) continue;
     sdkMap.set(key, ov.value);
   }
 
@@ -266,8 +288,10 @@ export function generateArtifacts(
     new Set(['CONFIG_ESPTOOLPY_FLASHSIZE'])
   );
 
-  // Crystal frequency (critical for ESP32-C5 48MHz and Classic ESP32 26MHz/40MHz)
-  setLocked(`CONFIG_XTAL_FREQ_${clockConfig.xtalMhz}`, 'y');
+  // Crystal frequency: only emit CONFIG_XTAL_FREQ_<MHz>=y when target has selectable XTAL choice
+  if (profile.xtalOptionsMhz.length > 1) {
+    setLocked(`CONFIG_XTAL_FREQ_${clockConfig.xtalMhz}`, 'y');
+  }
   setLocked('CONFIG_XTAL_FREQ', String(clockConfig.xtalMhz));
 
   // CPU frequency
@@ -275,6 +299,11 @@ export function generateArtifacts(
   setLocked('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ', String(clockConfig.cpuFreqMhz));
   if (project.chipTarget === 'esp32p4' && clockConfig.cpuFreqMhz >= 400) {
     setLocked('CONFIG_IDF_EXPERIMENTAL_FEATURES', 'y');
+    addNote('# Enabled CONFIG_IDF_EXPERIMENTAL_FEATURES=y for ESP32-P4 400MHz clock on IDF v5.x');
+  }
+  if (project.chipTarget !== 'esp32p4' && sdkMap.has('CONFIG_ESP32P4_SELECTS_REV_LESS_V3')) {
+    sdkMap.delete('CONFIG_ESP32P4_SELECTS_REV_LESS_V3');
+    addNote(`# Omitted CONFIG_ESP32P4_SELECTS_REV_LESS_V3 (ESP32-P4 only)`);
   }
 
   // Flash config
@@ -341,24 +370,63 @@ export function generateArtifacts(
     }
   }
 
-  // Enforce chip capability gating for console USB-Serial-JTAG
+  // Enforce chip capability gating & mutual exclusion for console output (USB-Serial-JTAG vs UART)
+  sdkMap.delete('CONFIG_ESP_CONSOLE_UART_DEFAULT');
+  sdkMap.delete('CONFIG_ESP_CONSOLE_UART_CUSTOM');
+  sdkMap.delete('CONFIG_ESP_CONSOLE_UART_NUM');
   if (!profile.features.usbSerialJtag) {
     if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
       addNote(`# Disabled CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG (unavailable on ${profile.shortName})`);
     }
     sdkMap.set('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG', 'n');
   } else if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
+    sdkMap.set('CONFIG_ESP_CONSOLE_UART_DEFAULT', 'n');
+    sdkMap.set('CONFIG_ESP_CONSOLE_UART_CUSTOM', 'n');
     sdkMap.delete('CONFIG_ESP_CONSOLE_UART_BAUDRATE');
-    addNote('# Omitted CONFIG_ESP_CONSOLE_UART_BAUDRATE (console routed via USB-Serial-JTAG)');
+    addNote('# Routed console to USB-Serial-JTAG (unset UART default/baudrate)');
+  }
+  if (sdkMap.get('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') !== 'y') {
+    const rawBaud = (sdkMap.get('CONFIG_ESP_CONSOLE_UART_BAUDRATE') || '').trim();
+    if (rawBaud && rawBaud !== '115200') {
+      sdkMap.set('CONFIG_ESP_CONSOLE_UART_DEFAULT', 'n');
+      sdkMap.set('CONFIG_ESP_CONSOLE_UART_CUSTOM', 'y');
+      sdkMap.set('CONFIG_ESP_CONSOLE_UART_NUM', '0');
+      addNote(`# Enabled CONFIG_ESP_CONSOLE_UART_CUSTOM=y so ${rawBaud} bps UART0 baudrate is applied`);
+    }
   }
 
   // Enforce mutually exclusive GCC compiler optimization flags
-  if (
-    sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_PERF') === 'y' &&
-    sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_SIZE') === 'y'
-  ) {
+  if (sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_PERF') === 'y') {
+    if (sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_SIZE') === 'y') {
+      addNote('# Resolved conflict: CONFIG_COMPILER_OPTIMIZATION_PERF=y takes precedence over _SIZE');
+    }
     sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'n');
-    addNote('# Resolved conflict: CONFIG_COMPILER_OPTIMIZATION_PERF=y takes precedence over _SIZE');
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_DEBUG', 'n');
+  } else if (sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_SIZE') === 'y') {
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_PERF', 'n');
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_DEBUG', 'n');
+  } else if (sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_DEBUG') === 'y') {
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'n');
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_PERF', 'n');
+  }
+
+  // Enforce esptool reset choice pairs
+  if (sdkMap.get('CONFIG_ESPTOOLPY_BEFORE_RESET') === 'n') {
+    sdkMap.set('CONFIG_ESPTOOLPY_BEFORE_NORESET', 'y');
+  } else if (sdkMap.get('CONFIG_ESPTOOLPY_BEFORE_RESET') === 'y') {
+    sdkMap.set('CONFIG_ESPTOOLPY_BEFORE_NORESET', 'n');
+  }
+  if (sdkMap.get('CONFIG_ESPTOOLPY_AFTER_RESET') === 'n') {
+    sdkMap.set('CONFIG_ESPTOOLPY_AFTER_NORESET', 'y');
+  } else if (sdkMap.get('CONFIG_ESPTOOLPY_AFTER_RESET') === 'y') {
+    sdkMap.set('CONFIG_ESPTOOLPY_AFTER_NORESET', 'n');
+  }
+
+  // Enforce FreeRTOS stack overflow check choice pair
+  if (sdkMap.get('CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY') === 'n') {
+    sdkMap.set('CONFIG_FREERTOS_CHECK_STACKOVERFLOW_NONE', 'y');
+  } else if (sdkMap.get('CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY') === 'y') {
+    sdkMap.set('CONFIG_FREERTOS_CHECK_STACKOVERFLOW_NONE', 'n');
   }
 
   // Enforce Wi-Fi capability & parent-child gating
@@ -427,12 +495,15 @@ export function generateArtifacts(
   }
   const openthreadEnabled = ieee802154Enabled && sdkMap.get('CONFIG_OPENTHREAD_ENABLED') === 'y';
 
-  // Enforce ESP-Hosted capability & parent-child gating
+  // Enforce ESP-Hosted capability & parent-child gating (real espressif/esp-hosted-mcu symbols)
   const espHostedEnabled =
     profile.wireless.espHostedSupported && sdkMap.get('CONFIG_ESP_HOSTED_ENABLED') === 'y';
   if (!espHostedEnabled) {
     sdkMap.set('CONFIG_ESP_HOSTED_ENABLED', 'n');
-    sdkMap.delete('CONFIG_ESP_HOSTED_SDIO_SUPPORT');
+    sdkMap.delete('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE');
+    sdkMap.delete('CONFIG_ESP_WIFI_REMOTE_ENABLED');
+  } else if (sdkMap.get('CONFIG_ESP_WIFI_REMOTE_ENABLED') !== 'n') {
+    sdkMap.set('CONFIG_ESP_WIFI_REMOTE_ENABLED', 'y');
   }
 
   // Enforce Power Management & Tickless Idle dependency & parent-child gating
@@ -627,6 +698,16 @@ project(${sanitizeCIdent(project.name)})
     ...mqttManifestLines,
   ];
 
+  // Identify primary LED output pin once so board_init.h and main.c stay 1:1 aligned
+  const ledOutPin =
+    pins.find(
+      (p) =>
+        p.peripheral === 'GPIO' &&
+        ((p.userLabel || '').trim().toUpperCase() === 'LED_OUT' || p.signal === 'LED_OUT') &&
+        p.ioMode === 'output'
+    ) ||
+    pins.find((p) => p.peripheral === 'GPIO' && (p.ioMode === 'output' || p.ioMode === 'input_output'));
+
   // 6. main/board_init.h
   const seenMacros = new Set<string>();
   const pinDefines: string[] = [];
@@ -653,6 +734,10 @@ project(${sanitizeCIdent(project.name)})
     }
     seenMacros.add(macro);
     pinDefines.push(`#define ${macro} GPIO_NUM_${p.gpioNum}`);
+  }
+  if (ledOutPin && !seenMacros.has('STUDIO_LED_PIN')) {
+    seenMacros.add('STUDIO_LED_PIN');
+    pinDefines.push(`#define STUDIO_LED_PIN GPIO_NUM_${ledOutPin.gpioNum} // Primary LED output for BlinkTask`);
   }
 
   const boardInitH = `#pragma once
@@ -730,12 +815,18 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
       );
     }
   }
+  const usesExt1Wake =
+    wakeSources.includes('ext1') && profile.features.supportsExt1 && rtcWakePins.length > 0;
   if (wakeSources.includes('ext1') && profile.features.supportsExt1) {
     if (rtcWakePins.length > 0) {
       const maskExpr = rtcWakePins.map((p) => `(1ULL << GPIO_NUM_${p.gpioNum})`).join(' | ');
       const ext1Mode = project.chipTarget === 'esp32c6' ? 'ESP_EXT1_WAKEUP_ANY_LOW' : 'ESP_EXT1_WAKEUP_ANY_HIGH';
       sleepBodyLines.push(
-        `    ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup_io(${maskExpr}, ${ext1Mode}));`
+        `#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 2, 0)`,
+        `    ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup_io(${maskExpr}, ${ext1Mode}));`,
+        `#else`,
+        `    ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup(${maskExpr}, ${ext1Mode}));`,
+        `#endif`
       );
     } else {
       sleepBodyLines.push(
@@ -762,10 +853,22 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
     );
   }
   if (wakeSources.includes('touch') && profile.features.touch) {
-    sleepBodyLines.push(`    ESP_ERROR_CHECK(esp_sleep_enable_touchpad_wakeup());`);
+    sleepBodyLines.push(
+      `#if CONFIG_SOC_TOUCH_SENSOR_SUPPORTED`,
+      `    ESP_ERROR_CHECK(esp_sleep_enable_touchpad_wakeup());`,
+      `#else`,
+      `    ESP_LOGW(TAG, "Touch wake-up requested but CONFIG_SOC_TOUCH_SENSOR_SUPPORTED is unavailable");`,
+      `#endif`
+    );
   }
   if (wakeSources.includes('ulp') && profile.features.supportsUlp) {
-    sleepBodyLines.push(`    ESP_ERROR_CHECK(esp_sleep_enable_ulp_wakeup());`);
+    sleepBodyLines.push(
+      `#ifdef CONFIG_ULP_COPROC_ENABLED`,
+      `    ESP_ERROR_CHECK(esp_sleep_enable_ulp_wakeup());`,
+      `#else`,
+      `    ESP_LOGW(TAG, "ULP wake-up requested but CONFIG_ULP_COPROC_ENABLED is disabled");`,
+      `#endif`
+    );
   }
 
   // Real ESP-IDF v5 ADC oneshot + calibration code
@@ -831,19 +934,51 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
       .map((a) => `static adc_cali_handle_t s_cali_${a.unit.toLowerCase()}_ch${a.channel} = NULL;`),
   ];
 
-  const configuredGpioPins = pins.filter((p) => p.peripheral !== 'SYS' && p.ioMode !== 'analog');
+  const getGpioConfigSkipReason = (p: ProjectFullState['pins'][number]): string | null => {
+    if (p.peripheral === 'SYS') return 'system/strapping function';
+    if (p.ioMode === 'analog') return 'analog/ADC function (configured by adc_oneshot)';
+    if (p.peripheral === 'UART0' || p.signal.startsWith('UART0_')) {
+      return 'UART0 console pin (managed by ESP-IDF console driver)';
+    }
+    if (
+      p.peripheral === 'USB' ||
+      p.peripheral === 'USB_JTAG' ||
+      p.signal.startsWith('USB_')
+    ) {
+      return 'USB/JTAG pin (managed by USB-Serial-JTAG/OTG peripheral)';
+    }
+    if (
+      p.peripheral === 'SDIO' ||
+      p.signal.startsWith('HOSTED_') ||
+      p.signal.startsWith('SDIO_')
+    ) {
+      return 'SDIO / ESP-Hosted bus pin (managed by sdmmc/esp_hosted driver)';
+    }
+    return null;
+  };
+  const configuredGpioPins: ProjectFullState['pins'] = [];
+  const skippedGpioPins: Array<{ pin: ProjectFullState['pins'][number]; reason: string }> = [];
+  for (const p of pins) {
+    const reason = getGpioConfigSkipReason(p);
+    if (reason) skippedGpioPins.push({ pin: p, reason });
+    else configuredGpioPins.push(p);
+  }
+  const skippedGpioComments = skippedGpioPins.map(
+    ({ pin, reason }) => `    // Skipped gpio_config() for GPIO${pin.gpioNum} (${pin.signal}): ${reason}`
+  );
+  const needsIdfVersionInclude = usesDeepSleepGpioWake || usesExt1Wake;
 
   const boardInitC = `#include "board_init.h"
 #include "esp_log.h"
-${usesDeepSleepGpioWake ? '#include "esp_idf_version.h"\n' : ''}${hasLedc ? '#include "driver/ledc.h"\n' : ''}#include "esp_sleep.h"
+${needsIdfVersionInclude ? '#include "esp_idf_version.h"\n' : ''}${hasLedc ? '#include "driver/ledc.h"\n' : ''}#include "esp_sleep.h"
 ${adcConfigs.length > 0 ? `#include "esp_adc/adc_oneshot.h"\n#include "esp_adc/adc_cali.h"\n#include "esp_adc/adc_cali_scheme.h"\n` : ''}
 static const char *TAG = "BOARD_INIT";
 ${adcStaticHandles.length > 0 ? adcStaticHandles.join('\n') + '\n' : ''}
 esp_err_t studio_board_init(void) {
     ESP_LOGI(TAG, "Initializing ${project.boardPreset} (${profile.displayName})");
-${
+${skippedGpioComments.length > 0 ? skippedGpioComments.join('\n') + '\n\n' : ''}${
   configuredGpioPins.length === 0
-    ? '    // No custom GPIO pins configured (plain core project)'
+    ? '    // No custom GPIO pins requiring direct gpio_config()'
     : `    gpio_config_t io_conf = {0};\n\n` +
       configuredGpioPins
         .map((p) => {
@@ -1038,22 +1173,13 @@ ${enabledTasks
 
   // 10. main/main.c with strict USER CODE preservation & orphan block rescue
   const mainSeenTags = new Set<string>();
-  const ledOutPin =
-    pins.find(
-      (p) =>
-        p.peripheral === 'GPIO' &&
-        ((p.userLabel || '').trim().toUpperCase() === 'LED_OUT' || p.signal === 'LED_OUT') &&
-        p.ioMode === 'output'
-    ) ||
-    pins.find((p) => p.peripheral === 'GPIO' && (p.ioMode === 'output' || p.ioMode === 'input_output'));
-
   const buildDefaultTaskBody = (t: { name: string; entryFn: string }): string => {
     if (t.entryFn === 'blink_task_entry' && ledOutPin) {
       return `    int led_state = 0;
-    ESP_LOGI(TAG, "BlinkTask toggling GPIO%d every 500 ms", GPIO_NUM_${ledOutPin.gpioNum});
+    ESP_LOGI(TAG, "BlinkTask toggling GPIO%d every 500 ms", STUDIO_LED_PIN);
     while (1) {
         led_state = !led_state;
-        gpio_set_level(GPIO_NUM_${ledOutPin.gpioNum}, led_state);
+        gpio_set_level(STUDIO_LED_PIN, led_state);
         ESP_LOGI(TAG, "LED %s", led_state ? "ON" : "OFF");
         vTaskDelay(pdMS_TO_TICKS(500));
     }`;
@@ -1168,7 +1294,7 @@ ${orphanSection}`;
       newlyOrphanedTags.length
     : 0;
 
-  return [
+  const artifacts: GeneratedArtifact[] = [
     {
       path: 'CMakeLists.txt',
       description: 'Root ESP-IDF CMake project file (CMake 3.16â€“4.x)',
@@ -1257,6 +1383,16 @@ After running \`idf.py menuconfig\` or editing \`partitions.csv\`, import the up
 `,
     },
   ];
+
+  return { artifacts, kconfigAdjustments: kconfigNotes };
+}
+
+export function generateArtifacts(
+  state: ProjectFullState,
+  existingFilesOrMainC?: string | Record<string, string>,
+  preserveUserCode = true
+): GeneratedArtifact[] {
+  return buildArtifactsWithMeta(state, existingFilesOrMainC, preserveUserCode).artifacts;
 }
 
 interface SymphonyManifest {
@@ -1270,14 +1406,153 @@ interface SymphonyManifest {
 export interface WorkspaceSyncResult {
   artifacts: GeneratedArtifact[];
   writtenFiles: string[];
+  changedFiles: string[];
+  unchangedFiles: string[];
   removedFiles: string[];
   backedUpFiles: string[];
   skippedFiles: string[];
   orphanedUserBlocks: string[];
   preservedBlocksCount: number;
+  kconfigAdjustments: string[];
   staleSdkconfig: boolean;
   backupDir?: string;
   warnings: string[];
+}
+
+export interface AlignmentAuditReport {
+  ok: boolean;
+  projectId: string;
+  chipTarget: string;
+  boardPreset: string;
+  checkedFiles: number;
+  inSyncFiles: string[];
+  driftedFiles: string[];
+  missingFiles: string[];
+  kconfigAdjustments: string[];
+  issues: Array<{ severity: 'error' | 'warning'; code: string; message: string }>;
+  auditedAt: string;
+}
+
+export function auditProjectAlignment(
+  state: ProjectFullState,
+  workspaceDir?: string
+): AlignmentAuditReport {
+  const existingMarkerFiles = workspaceDir ? loadExistingProjectFiles(workspaceDir) : {};
+  const { artifacts, kconfigAdjustments } = buildArtifactsWithMeta(state, existingMarkerFiles, true);
+  const issues: AlignmentAuditReport['issues'] = [];
+  const inSyncFiles: string[] = [];
+  const driftedFiles: string[] = [];
+  const missingFiles: string[] = [];
+
+  const sdkArt = artifacts.find((a) => a.path === 'sdkconfig.defaults');
+  const boardCArt = artifacts.find((a) => a.path === 'main/board_init.c');
+  const sdkText = sdkArt?.content || '';
+
+  // Check for banned/deprecated/non-existent symbols in generated sdkconfig.defaults
+  for (const banned of ['CONFIG_ESPTOOLPY_MONITOR_BAUD', 'CONFIG_ESP_HOSTED_SDIO_SUPPORT']) {
+    if (new RegExp(`^${banned}=`, 'm').test(sdkText) || new RegExp(`^#\\s*${banned}\\s+is not set`, 'm').test(sdkText)) {
+      issues.push({
+        severity: 'error',
+        code: 'banned-kconfig',
+        message: `Deprecated/non-existent symbol ${banned} emitted in sdkconfig.defaults`,
+      });
+    }
+  }
+
+  // Verify target matches project config
+  if (!sdkText.includes(`CONFIG_IDF_TARGET="${state.project.chipTarget}"`)) {
+    issues.push({
+      severity: 'error',
+      code: 'target-mismatch',
+      message: `sdkconfig.defaults CONFIG_IDF_TARGET does not match ${state.project.chipTarget}`,
+    });
+  }
+
+  // Verify protected UART0/USB/SDIO pins are never passed to gpio_config()
+  if (boardCArt) {
+    const protectedGpios = state.pins.filter(
+      (p) =>
+        p.peripheral === 'UART0' ||
+        p.signal.startsWith('UART0_') ||
+        p.peripheral === 'USB' ||
+        p.peripheral === 'USB_JTAG' ||
+        p.signal.startsWith('USB_') ||
+        p.peripheral === 'SDIO' ||
+        p.signal.startsWith('HOSTED_') ||
+        p.signal.startsWith('SDIO_')
+    );
+    for (const p of protectedGpios) {
+      if (boardCArt.content.includes(`io_conf.pin_bit_mask = (1ULL << GPIO_NUM_${p.gpioNum});`)) {
+        issues.push({
+          severity: 'error',
+          code: 'protected-gpio-config',
+          message: `board_init.c calls gpio_config() on protected pin GPIO${p.gpioNum} (${p.signal})`,
+        });
+      }
+    }
+  }
+
+  // Check workspace disk drift & USER CODE marker health if workspaceDir is provided
+  if (workspaceDir && fs.existsSync(workspaceDir)) {
+    const resolvedRoot = path.resolve(workspaceDir);
+    for (const art of artifacts) {
+      const abs = path.resolve(resolvedRoot, art.path);
+      if (!abs.startsWith(resolvedRoot + path.sep)) continue;
+      if (!fs.existsSync(abs)) {
+        missingFiles.push(art.path);
+        continue;
+      }
+      const disk = fs.readFileSync(abs, 'utf-8');
+      if (sha256Hex(disk) === sha256Hex(art.content)) {
+        inSyncFiles.push(art.path);
+      } else {
+        driftedFiles.push(art.path);
+      }
+      const style = FILE_MARKER_STYLES[art.path];
+      if (style) {
+        const problems = findUnclosedUserBlocks(disk, style);
+        for (const prob of problems) {
+          issues.push({
+            severity: 'error',
+            code: 'user-code-marker',
+            message: `${art.path}: ${prob}`,
+          });
+        }
+      }
+    }
+    if (driftedFiles.length > 0) {
+      issues.push({
+        severity: 'warning',
+        code: 'workspace-drift',
+        message: `${driftedFiles.length} workspace file(s) differ from current DB config: ${driftedFiles.join(', ')}`,
+      });
+    }
+  }
+
+  const ok = !issues.some((i) => i.severity === 'error');
+  logger.info('audit', 'Completed project alignment audit', {
+    projectId: state.project.id,
+    chipTarget: state.project.chipTarget,
+    ok,
+    issueCount: issues.length,
+    inSyncCount: inSyncFiles.length,
+    driftedCount: driftedFiles.length,
+    missingCount: missingFiles.length,
+  });
+
+  return {
+    ok,
+    projectId: state.project.id,
+    chipTarget: state.project.chipTarget,
+    boardPreset: state.project.boardPreset,
+    checkedFiles: artifacts.length,
+    inSyncFiles,
+    driftedFiles,
+    missingFiles,
+    kconfigAdjustments,
+    issues,
+    auditedAt: new Date().toISOString(),
+  };
 }
 
 export function loadExistingProjectFiles(workspaceDir: string): Record<string, string> {
@@ -1342,6 +1617,8 @@ export function writeArtifactsToWorkspace(
   const skippedFiles: string[] = [];
   const removedFiles: string[] = [];
   const writtenFiles: string[] = [];
+  const changedFiles: string[] = [];
+  const unchangedFiles: string[] = [];
 
   const backupStamp = formatBackupTimestamp();
   const backupRoot = path.join(resolvedRoot, BACKUP_DIRNAME, backupStamp);
@@ -1375,7 +1652,7 @@ export function writeArtifactsToWorkspace(
     }
   }
 
-  const artifacts = generateArtifacts(state, existingFiles, preserveUserCode);
+  const { artifacts, kconfigAdjustments } = buildArtifactsWithMeta(state, existingFiles, preserveUserCode);
   const newManifestFiles: Record<string, { sha256: string }> = {};
   const nextPathSet = new Set(artifacts.map((a) => a.path));
 
@@ -1417,6 +1694,7 @@ export function writeArtifactsToWorkspace(
       if (!changed) {
         newManifestFiles[art.path] = { sha256: nextHash };
         writtenFiles.push(art.path);
+        unchangedFiles.push(art.path);
         continue;
       }
     }
@@ -1424,6 +1702,7 @@ export function writeArtifactsToWorkspace(
     writeFileAtomic(targetPath, art.content);
     newManifestFiles[art.path] = { sha256: nextHash };
     writtenFiles.push(art.path);
+    changedFiles.push(art.path);
   }
 
   // Safely clean up obsolete generator-owned files that are no longer emitted (never touch user files)
@@ -1502,22 +1781,28 @@ export function writeArtifactsToWorkspace(
     projectId: state.project.id,
     workspaceDir: resolvedRoot,
     fileCount: writtenFiles.length,
+    changedCount: changedFiles.length,
+    unchangedCount: unchangedFiles.length,
     removedCount: removedFiles.length,
     backedUpCount: backedUpFiles.length,
     skippedCount: skippedFiles.length,
     preservedBlocksCount,
     orphanedCount: orphanedUserBlocks.length,
+    kconfigAdjustmentCount: kconfigAdjustments.length,
     staleSdkconfig,
   });
 
   return {
     artifacts,
     writtenFiles,
+    changedFiles,
+    unchangedFiles,
     removedFiles,
     backedUpFiles,
     skippedFiles,
     orphanedUserBlocks,
     preservedBlocksCount,
+    kconfigAdjustments,
     staleSdkconfig,
     ...(backupUsed ? { backupDir: `${BACKUP_DIRNAME}/${backupStamp}` } : {}),
     warnings,

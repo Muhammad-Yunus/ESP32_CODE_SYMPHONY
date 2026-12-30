@@ -268,6 +268,42 @@ export const BOARD_PRESET_VISUAL_CONFIGS: Record<string, BoardVisualConfig> = {
       { gpio: 44, silkscreen: 'D7',  x: 74.08, y: 77.48, side: 'right', calloutY: 82 },
     ],
   },
+
+  // Waveshare ESP32-P4-NANO (2048x2048, dual 2x13 headers: xL_out=7.80%, xR_out=91.84%)
+  'Waveshare ESP32-P4-NANO': {
+    image: '/assets/boards/waveshare-esp32-p4-nano.jpeg',
+    aspectClass: 'aspect-square',
+    svgWidth: 1540,
+    svgHeight: 780,
+    imgRect: { x: 520, y: 160, w: 500, h: 500 },
+    pins: [
+      // Top-edge onboard hardware interfaces (USB-A OTG & RJ45 Ethernet)
+      { gpio: 24, silkscreen: 'USB_D-',   x: 47.00, y: 13.00, side: 'top', calloutX: 40.5 },
+      { gpio: 25, silkscreen: 'USB_D+',   x: 53.00, y: 13.00, side: 'top', calloutX: 54.0 },
+      { gpio: 52, silkscreen: 'RMII/ETH', x: 73.00, y: 17.00, side: 'top', calloutX: 67.5 },
+
+      // Left edge: ESP32-C6-MINI-1 companion + outer 2x13 header (measured centroids spread evenly)
+      { gpio: 18, silkscreen: 'SDIO_CLK', x: 18.00, y: 24.00, side: 'left', calloutY: 22 },
+      { gpio: 19, silkscreen: 'SDIO_CMD', x: 18.00, y: 29.00, side: 'left', calloutY: 30 },
+      { gpio: 0,  silkscreen: 'IO0',      x: 7.83,  y: 32.13, side: 'left', calloutY: 38 },
+      { gpio: 1,  silkscreen: 'IO1',      x: 7.83,  y: 39.81, side: 'left', calloutY: 46 },
+      { gpio: 7,  silkscreen: 'IO7',      x: 7.80,  y: 47.43, side: 'left', calloutY: 54 },
+      { gpio: 8,  silkscreen: 'IO8',      x: 7.81,  y: 55.05, side: 'left', calloutY: 62 },
+      { gpio: 16, silkscreen: 'IO16',     x: 7.80,  y: 62.69, side: 'left', calloutY: 70 },
+      { gpio: 17, silkscreen: 'IO17',     x: 7.82,  y: 70.30, side: 'left', calloutY: 78 },
+      { gpio: 20, silkscreen: 'IO20',     x: 7.78,  y: 78.00, side: 'left', calloutY: 86 },
+
+      // Right edge: outer 2x13 header (measured centroids)
+      { gpio: 37, silkscreen: 'TX0',      x: 91.86, y: 32.34, side: 'right', calloutY: 30 },
+      { gpio: 38, silkscreen: 'RX0',      x: 91.85, y: 36.19, side: 'right', calloutY: 42 },
+      { gpio: 49, silkscreen: 'MIPI_CSI', x: 91.84, y: 59.06, side: 'right', calloutY: 56 },
+      { gpio: 51, silkscreen: 'MIPI_DSI', x: 91.84, y: 66.67, side: 'right', calloutY: 68 },
+      { gpio: 36, silkscreen: 'JTAG_SEL', x: 91.84, y: 74.28, side: 'right', calloutY: 80 },
+
+      // Bottom edge: BOOT push-button (aligned straight down to eliminate skew)
+      { gpio: 35, silkscreen: 'BOOT',     x: 30.80, y: 85.80, side: 'bottom', calloutX: 43.8 },
+    ],
+  },
 };
 
 export function getBoardVisualConfig(chipTarget: ChipTarget, boardPreset?: string): BoardVisualConfig {

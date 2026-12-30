@@ -4,10 +4,8 @@ import {
   HardDrive,
   Shield,
   FileCode2,
-  CheckSquare,
   Download,
   Upload,
-  Eye,
   ShieldCheck,
   Trash2,
   Terminal,
@@ -17,6 +15,7 @@ import {
 } from 'lucide-react';
 import { MENUCONFIG_SECTIONS } from '../lib/menuconfigCatalog.ts';
 import { KconfigControlList } from '../components/KconfigControlList.tsx';
+import { GeneratedArtifactsExplorer } from '../components/GeneratedArtifactsExplorer.tsx';
 import { MemoryPartitionsPage } from './MemoryPartitionsPage.tsx';
 import type {
   ChipProfile,
@@ -441,38 +440,18 @@ export function ProjectManagerPage(props: ProjectManagerPageProps) {
               </div>
             </div>
 
-            {/* Generated Artifacts List */}
-            <div className="nb-card p-4 space-y-3 bg-white">
-              <div className="flex items-center justify-between border-b-2 border-black pb-2">
-                <h2 className="text-sm font-extrabold uppercase">Generated ESP-IDF Artifacts</h2>
+            {/* Generated Artifacts IDE Explorer */}
+            <div className="nb-card overflow-hidden bg-white">
+              <div className="flex items-center justify-between border-b-2 border-black px-4 py-2.5 bg-white">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-extrabold uppercase">Generated ESP-IDF Artifacts</h2>
+                  <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border border-black bg-slate-100 text-slate-700">
+                    Read-Only
+                  </span>
+                </div>
                 <span className="font-mono text-xs font-bold">{artifacts.length} files</span>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {artifacts.map((art) => (
-                  <div
-                    key={art.path}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border-2 border-black bg-white"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" strokeWidth={2.5} />
-                      <div className="min-w-0">
-                        <div className="font-mono font-bold text-xs truncate">{art.path}</div>
-                        <div className="text-[10.5px] text-slate-600 truncate">
-                          {art.description}
-                          {art.preservedUserBlocks ? ` · ${art.preservedUserBlocks} block(s) kept` : ''}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onPreviewArtifact(art)}
-                      className="nb-btn bg-[#FFE066] px-2.5 py-1 text-[11px] flex items-center gap-1 shrink-0"
-                    >
-                      <Eye className="w-3 h-3" /> Preview
-                    </button>
-                  </div>
-                ))}
-              </div>
+              <GeneratedArtifactsExplorer artifacts={artifacts} onExpand={onPreviewArtifact} />
             </div>
 
             {/* VS Code Hand-Off */}

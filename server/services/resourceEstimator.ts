@@ -50,6 +50,40 @@ export function computeEstimatesAndWarnings(input: {
     });
   }
 
+  // Unsupported console / wireless / legacy Kconfig symbol checks
+  if (!profile.features.usbSerialJtag && getKconfig('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG') === 'y') {
+    warnings.push({
+      id: 'kconfig-usb-jtag-unsupported',
+      severity: 'warning',
+      area: 'clock',
+      message: `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG is unavailable on ${profile.shortName}; generated sdkconfig.defaults will disable it.`,
+    });
+  }
+  if (!profile.wireless.espHostedSupported && getKconfig('CONFIG_ESP_HOSTED_ENABLED') === 'y') {
+    warnings.push({
+      id: 'kconfig-esp-hosted-unsupported',
+      severity: 'warning',
+      area: 'wireless',
+      message: `CONFIG_ESP_HOSTED_ENABLED is intended for radio-less MCUs (e.g. ESP32-P4); ${profile.shortName} has an internal radio.`,
+    });
+  }
+  if (getKconfig('CONFIG_ESPTOOLPY_MONITOR_BAUD') !== undefined) {
+    warnings.push({
+      id: 'kconfig-legacy-monitor-baud',
+      severity: 'warning',
+      area: 'clock',
+      message: 'CONFIG_ESPTOOLPY_MONITOR_BAUD was removed in ESP-IDF v5+; codegen normalizes it to CONFIG_ESP_CONSOLE_UART_BAUDRATE.',
+    });
+  }
+  if (getKconfig('CONFIG_ESP_HOSTED_SDIO_SUPPORT') !== undefined) {
+    warnings.push({
+      id: 'kconfig-legacy-hosted-sdio',
+      severity: 'warning',
+      area: 'wireless',
+      message: 'CONFIG_ESP_HOSTED_SDIO_SUPPORT does not exist in espressif/esp-hosted-mcu; codegen normalizes it to CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE.',
+    });
+  }
+
   // Static Pre-Build DRAM Estimate (actual footprint comes from `idf.py size` after local build)
   const systemOsKb = 48;
   const wifiKb = wifiEnabled ? 58 : 0;
@@ -294,7 +328,7 @@ export function computeEstimatesAndWarnings(input: {
     }
   }
 
-  // Single-core affinity check
+  // Single-core affinity & duplicate C identifier checks
   if (profile.cores === 1) {
     const badTasks = input.rtosTasks.filter((t) => t.coreAffinity === 1);
     if (badTasks.length > 0) {
@@ -306,6 +340,47 @@ export function computeEstimatesAndWarnings(input: {
       });
     }
   }
+  const sanitizeIdent = (raw: string) => {
+    const clean = raw.replace(/[^a-zA-Z0-9_]/g, '_');
+    return /^[0-9]/.test(clean) ? `_${clean}` : clean;
+  };
+  const seenTaskNames = new Set<string>();
+  const seenEntryFns = new Set<string>();
+  for (const t of input.rtosTasks.filter((task) => task.enabled)) {
+    const sym = sanitizeIdent(t.name);
+    const fn = sanitizeIdent(t.entryFn);
+    if (seenTaskNames.has(sym)) {
+      warnings.push({
+        id: `rtos-dup-task-${sym}`,
+        severity: 'error',
+        area: 'memory',
+        message: `Duplicate FreeRTOS task C identifier "${sym}" detected. Rename to avoid compile errors.`,
+      });
+    }
+    seenTaskNames.add(sym);
+    if (seenEntryFns.has(fn)) {
+      warnings.push({
+        id: `rtos-dup-fn-${fn}`,
+        severity: 'error',
+        area: 'memory',
+        message: `Duplicate FreeRTOS task entry function "${fn}()" detected. Rename to avoid linker errors.`,
+      });
+    }
+    seenEntryFns.add(fn);
+  }
+  const seenSyncNames = new Set<string>();
+  for (const s of input.rtosSyncObjects) {
+    const sym = sanitizeIdent(s.name);
+    if (seenSyncNames.has(sym)) {
+      warnings.push({
+        id: `rtos-dup-sync-${sym}`,
+        severity: 'error',
+        area: 'memory',
+        message: `Duplicate FreeRTOS IPC handle "${sym}" detected. Rename to avoid compile errors.`,
+      });
+    }
+    seenSyncNames.add(sym);
+  }
 
   // Clock checks
   if (input.clockConfig.cpuFreqMhz > profile.maxCpuFreqMhz) {
@@ -314,6 +389,13 @@ export function computeEstimatesAndWarnings(input: {
       severity: 'error',
       area: 'clock',
       message: `CPU frequency ${input.clockConfig.cpuFreqMhz}MHz exceeds ${profile.shortName} max of ${profile.maxCpuFreqMhz}MHz.`,
+    });
+  } else if (profile.id === 'esp32p4' && input.clockConfig.cpuFreqMhz >= 400) {
+    warnings.push({
+      id: 'clock-p4-rev-v3',
+      severity: 'info',
+      area: 'clock',
+      message: 'ESP32-P4 400MHz requires rev v3.x silicon (early v1.3 boards run safely at 360MHz with CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y).',
     });
   }
   if (!profile.flashFreqOptionsMhz.includes(input.clockConfig.flashFreqMhz)) {

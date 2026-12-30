@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db, uid } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
-import { isValidChipTarget } from '../chipProfiles/index.ts';
+import { getChipProfile, isValidChipTarget } from '../chipProfiles/index.ts';
 import { logger } from './logger.ts';
 import type { ChipTarget, KconfigCategory, PartitionType } from '../../shared/types.ts';
 
@@ -88,6 +88,12 @@ export function importSdkconfigText(
   updatedTarget?: ChipTarget;
   cpuFreqMhz?: number;
 } {
+  const existingProject = db
+    .select()
+    .from(schema.projects)
+    .where(eq(schema.projects.id, projectId))
+    .get();
+
   const lines = content.split(/\r?\n/);
   let importedKeys = 0;
   let skippedLines = 0;
@@ -97,7 +103,9 @@ export function importSdkconfigText(
   let flashSizeMb: number | undefined;
   let psramMode: string | undefined;
 
-  const normalizeImportedKey = (rawKey: string): { key: string; warning?: string } => {
+  const hasExplicitConsoleBaud = lines.some((l) => /^\s*CONFIG_ESP_CONSOLE_UART_BAUDRATE=/.test(l));
+
+  const normalizeImportedKey = (rawKey: string): { key: string | null; warning?: string } => {
     if (rawKey === 'CONFIG_ESP_NOW_SUPPORT') {
       return { key: 'CONFIG_ESP_WIFI_ESPNOW', warning: `Mapped legacy ${rawKey} -> CONFIG_ESP_WIFI_ESPNOW` };
     }
@@ -107,13 +115,43 @@ export function importSdkconfigText(
     if (rawKey === 'CONFIG_PM_PROFILING_ENABLE') {
       return { key: 'CONFIG_PM_PROFILING', warning: `Normalized ${rawKey} -> CONFIG_PM_PROFILING` };
     }
+    if (rawKey === 'CONFIG_ESP_HOSTED_SDIO_SUPPORT') {
+      return {
+        key: 'CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE',
+        warning: `Normalized ${rawKey} -> CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE`,
+      };
+    }
+    if (rawKey === 'CONFIG_ESPTOOLPY_MONITOR_BAUD') {
+      if (hasExplicitConsoleBaud) {
+        return {
+          key: null,
+          warning: `Ignored deprecated ${rawKey} because CONFIG_ESP_CONSOLE_UART_BAUDRATE is already present`,
+        };
+      }
+      return {
+        key: 'CONFIG_ESP_CONSOLE_UART_BAUDRATE',
+        warning: `Normalized deprecated ${rawKey} -> CONFIG_ESP_CONSOLE_UART_BAUDRATE`,
+      };
+    }
     return { key: rawKey };
   };
 
   let xtalMhz: number | undefined;
   let flashFreqMhz: number | undefined;
   let flashMode: 'dio' | 'qio' | 'dout' | 'qout' | undefined;
-  let rtcSlowSrc: string | undefined;
+  let rtcSlowKind: 'ext' | 'int' | undefined;
+
+  const toUpsert = new Map<string, string>();
+  const toDelete = new Set<string>();
+
+  const stageUpsert = (k: string, v: string) => {
+    toDelete.delete(k);
+    toUpsert.set(k, v);
+  };
+  const stageDelete = (k: string) => {
+    toUpsert.delete(k);
+    toDelete.add(k);
+  };
 
   lines.forEach((rawLine, idx) => {
     const lineNum = idx + 1;
@@ -124,16 +162,37 @@ export function importSdkconfigText(
     const unsetMatch = line.match(/^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/);
     if (unsetMatch) {
       const { key: normalizedKey, warning } = normalizeImportedKey(unsetMatch[1]);
+      if (warning) warnings.push(`Line ${lineNum}: ${warning}`);
+      if (!normalizedKey) return;
       if (normalizedKey in KCONFIG_CHOICE_TO_PARENT) {
-        // Ignore unselected choice siblings so only the active `=y` choice populates the parent dropdown.
-        deleteKconfig(projectId, normalizedKey);
+        stageDelete(normalizedKey);
+        return;
+      }
+      // Skip inverse/derived choice siblings so UI boolean keys stay clean
+      if (
+        normalizedKey === 'CONFIG_ESPTOOLPY_BEFORE_NORESET' ||
+        normalizedKey === 'CONFIG_ESPTOOLPY_AFTER_NORESET' ||
+        normalizedKey === 'CONFIG_FREERTOS_CHECK_STACKOVERFLOW_NONE' ||
+        normalizedKey === 'CONFIG_ESP_CONSOLE_UART_DEFAULT' ||
+        normalizedKey === 'CONFIG_ESP_CONSOLE_UART_CUSTOM' ||
+        normalizedKey === 'CONFIG_ESP_CONSOLE_UART_NUM' ||
+        normalizedKey === 'CONFIG_COMPILER_OPTIMIZATION_DEBUG' ||
+        normalizedKey.startsWith('CONFIG_XTAL_FREQ_') ||
+        normalizedKey.startsWith('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_') ||
+        normalizedKey.startsWith('CONFIG_ESPTOOLPY_FLASHSIZE_') ||
+        normalizedKey.startsWith('CONFIG_ESPTOOLPY_FLASHFREQ_') ||
+        normalizedKey.startsWith('CONFIG_ESPTOOLPY_FLASHMODE_') ||
+        normalizedKey.startsWith('CONFIG_RTC_CLK_SRC_') ||
+        normalizedKey.startsWith('CONFIG_SPIRAM_MODE_') ||
+        normalizedKey.startsWith('CONFIG_SPIRAM_SPEED')
+      ) {
+        stageDelete(normalizedKey);
         return;
       }
       if (normalizedKey === 'CONFIG_SPIRAM') {
         psramMode = 'none';
       }
-      if (warning) warnings.push(`Line ${lineNum}: ${warning}`);
-      upsertKconfig(projectId, normalizedKey, 'n');
+      stageUpsert(normalizedKey, 'n');
       importedKeys++;
       return;
     }
@@ -155,6 +214,7 @@ export function importSdkconfigText(
     }
     const { key, warning } = normalizeImportedKey(rawKey);
     if (warning) warnings.push(`Line ${lineNum}: ${warning}`);
+    if (!key) return;
 
     if (key === 'CONFIG_IDF_TARGET') {
       const targetStr = val.replace(/^"|"$/g, '').toLowerCase();
@@ -189,27 +249,85 @@ export function importSdkconfigText(
       return;
     }
     const flashFreqMatch = key.match(/^CONFIG_ESPTOOLPY_FLASHFREQ_(\d+)M$/);
-    if (flashFreqMatch && val === 'y') {
-      flashFreqMhz = parseInt(flashFreqMatch[1], 10);
+    if (flashFreqMatch) {
+      if (val === 'y') flashFreqMhz = parseInt(flashFreqMatch[1], 10);
       return;
     }
     const flashModeMatch = key.match(/^CONFIG_ESPTOOLPY_FLASHMODE_(DIO|QIO|DOUT|QOUT)$/);
-    if (flashModeMatch && val === 'y') {
-      flashMode = flashModeMatch[1].toLowerCase() as 'dio' | 'qio' | 'dout' | 'qout';
+    if (flashModeMatch) {
+      if (val === 'y') flashMode = flashModeMatch[1].toLowerCase() as 'dio' | 'qio' | 'dout' | 'qout';
       return;
     }
     if (key === 'CONFIG_RTC_CLK_SRC_EXT_CRYS' && val === 'y') {
-      rtcSlowSrc = 'XTAL_32K';
+      rtcSlowKind = 'ext';
       return;
     }
     if (key === 'CONFIG_RTC_CLK_SRC_INT_RC' && val === 'y') {
-      rtcSlowSrc = 'RC_SLOW_136K';
+      rtcSlowKind = 'int';
       return;
     }
-    if (key === 'CONFIG_SPIRAM' && val === 'n') psramMode = 'none';
-    if (key === 'CONFIG_SPIRAM_MODE_OCT' && val === 'y') psramMode = 'octal';
-    if (key === 'CONFIG_SPIRAM_MODE_QUAD' && val === 'y') psramMode = 'quad';
-    if (key === 'CONFIG_SPIRAM_MODE_HEX' && val === 'y') psramMode = 'hex';
+    if (
+      key.startsWith('CONFIG_XTAL_FREQ_') ||
+      key.startsWith('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_') ||
+      key.startsWith('CONFIG_ESPTOOLPY_FLASHSIZE_') ||
+      key.startsWith('CONFIG_RTC_CLK_SRC_') ||
+      key.startsWith('CONFIG_SPIRAM_SPEED')
+    ) {
+      return;
+    }
+    if (key === 'CONFIG_SPIRAM' && val === 'n') {
+      psramMode = 'none';
+      return;
+    }
+    if (key === 'CONFIG_SPIRAM' && val === 'y') {
+      return;
+    }
+    if (key === 'CONFIG_SPIRAM_MODE_OCT') {
+      if (val === 'y') psramMode = 'octal';
+      return;
+    }
+    if (key === 'CONFIG_SPIRAM_MODE_QUAD') {
+      if (val === 'y') psramMode = 'quad';
+      return;
+    }
+    if (key === 'CONFIG_SPIRAM_MODE_HEX') {
+      if (val === 'y') psramMode = 'hex';
+      return;
+    }
+
+    // Reconcile inverse reset & stackoverflow siblings back onto UI boolean keys
+    if (key === 'CONFIG_ESPTOOLPY_BEFORE_NORESET') {
+      stageDelete(key);
+      if (val === 'y') {
+        stageUpsert('CONFIG_ESPTOOLPY_BEFORE_RESET', 'n');
+        importedKeys++;
+      }
+      return;
+    }
+    if (key === 'CONFIG_ESPTOOLPY_AFTER_NORESET') {
+      stageDelete(key);
+      if (val === 'y') {
+        stageUpsert('CONFIG_ESPTOOLPY_AFTER_RESET', 'n');
+        importedKeys++;
+      }
+      return;
+    }
+    if (key === 'CONFIG_FREERTOS_CHECK_STACKOVERFLOW_NONE') {
+      stageDelete(key);
+      if (val === 'y') {
+        stageUpsert('CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY', 'n');
+        importedKeys++;
+      }
+      return;
+    }
+    if (
+      key === 'CONFIG_ESP_CONSOLE_UART_DEFAULT' ||
+      key === 'CONFIG_ESP_CONSOLE_UART_CUSTOM' ||
+      key === 'CONFIG_ESP_CONSOLE_UART_NUM'
+    ) {
+      stageDelete(key);
+      return;
+    }
 
     if (!val) {
       skippedLines++;
@@ -220,43 +338,105 @@ export function importSdkconfigText(
     const choiceParent = KCONFIG_CHOICE_TO_PARENT[key];
     if (choiceParent) {
       if (val === 'y') {
-        deleteKconfig(projectId, key);
-        upsertKconfig(projectId, choiceParent, key);
+        stageDelete(key);
+        stageUpsert(choiceParent, key);
         importedKeys++;
       } else {
-        deleteKconfig(projectId, key);
+        stageDelete(key);
       }
       return;
     }
 
-    upsertKconfig(projectId, key, val);
+    // Keep compiler optimization mutually exclusive inside UI boolean keys
+    if (key === 'CONFIG_COMPILER_OPTIMIZATION_PERF' && val === 'y') {
+      stageUpsert('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'n');
+    } else if (key === 'CONFIG_COMPILER_OPTIMIZATION_SIZE' && val === 'y') {
+      stageUpsert('CONFIG_COMPILER_OPTIMIZATION_PERF', 'n');
+    }
+
+    stageUpsert(key, val);
     importedKeys++;
   });
 
-  if (updatedTarget || flashSizeMb || psramMode) {
-    const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
-    if (updatedTarget) updates.chipTarget = updatedTarget;
-    if (flashSizeMb) updates.flashSizeMb = flashSizeMb;
-    if (psramMode) updates.psramMode = psramMode;
-    db.update(schema.projects).set(updates).where(eq(schema.projects.id, projectId)).run();
+  // Validate imported hardware settings against the effective target ChipProfile
+  const effectiveTarget = updatedTarget ?? (existingProject?.chipTarget as ChipTarget | undefined) ?? 'esp32s3';
+  const profile = getChipProfile(effectiveTarget);
+
+  if (cpuFreqMhz !== undefined && !profile.cpuFreqOptions.includes(cpuFreqMhz)) {
+    warnings.push(
+      `Skipped CPU frequency ${cpuFreqMhz}MHz (unsupported on ${profile.shortName}; valid: ${profile.cpuFreqOptions.join('/')} MHz)`
+    );
+    cpuFreqMhz = undefined;
   }
-  if (cpuFreqMhz || xtalMhz || flashFreqMhz || flashMode || rtcSlowSrc) {
-    const clockUpdates: Record<string, unknown> = {};
-    if (cpuFreqMhz) clockUpdates.cpuFreqMhz = cpuFreqMhz;
-    if (xtalMhz) clockUpdates.xtalMhz = xtalMhz;
-    if (flashFreqMhz) clockUpdates.flashFreqMhz = flashFreqMhz;
-    if (flashMode) clockUpdates.flashMode = flashMode;
-    if (rtcSlowSrc) clockUpdates.rtcSlowSrc = rtcSlowSrc;
-    db.update(schema.clockConfigs).set(clockUpdates).where(eq(schema.clockConfigs.projectId, projectId)).run();
+  if (xtalMhz !== undefined && !profile.xtalOptionsMhz.includes(xtalMhz)) {
+    warnings.push(
+      `Skipped XTAL frequency ${xtalMhz}MHz (unsupported on ${profile.shortName}; valid: ${profile.xtalOptionsMhz.join('/')} MHz)`
+    );
+    xtalMhz = undefined;
   }
+  if (flashSizeMb !== undefined && !profile.flashSizeOptionsMb.includes(flashSizeMb)) {
+    warnings.push(
+      `Skipped flash size ${flashSizeMb}MB (outside ${profile.shortName} standard options: ${profile.flashSizeOptionsMb.join('/')} MB)`
+    );
+    flashSizeMb = undefined;
+  }
+  if (flashFreqMhz !== undefined && !profile.flashFreqOptionsMhz.includes(flashFreqMhz)) {
+    warnings.push(
+      `Skipped flash frequency ${flashFreqMhz}MHz (unsupported on ${profile.shortName}; valid: ${profile.flashFreqOptionsMhz.join('/')} MHz)`
+    );
+    flashFreqMhz = undefined;
+  }
+  if (psramMode !== undefined && !profile.psramModes.includes(psramMode as 'none' | 'quad' | 'octal' | 'hex')) {
+    warnings.push(
+      `Skipped PSRAM mode "${psramMode}" (unsupported on ${profile.shortName}; valid: ${profile.psramModes.join('/')})`
+    );
+    psramMode = undefined;
+  }
+
+  const rtcSlowSrc =
+    rtcSlowKind === 'ext'
+      ? 'XTAL_32K'
+      : rtcSlowKind === 'int'
+      ? profile.rcSlowKhz === 150
+        ? 'RC_SLOW_150K'
+        : 'RC_SLOW_136K'
+      : undefined;
+
+  // Apply all staged DB mutations atomically in one transaction
+  db.transaction(() => {
+    for (const k of toDelete) deleteKconfig(projectId, k);
+    for (const [k, v] of toUpsert.entries()) upsertKconfig(projectId, k, v);
+
+    if (updatedTarget || flashSizeMb || psramMode) {
+      const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+      if (updatedTarget) updates.chipTarget = updatedTarget;
+      if (flashSizeMb) updates.flashSizeMb = flashSizeMb;
+      if (psramMode) updates.psramMode = psramMode;
+      db.update(schema.projects).set(updates).where(eq(schema.projects.id, projectId)).run();
+    }
+    if (cpuFreqMhz || xtalMhz || flashFreqMhz || flashMode || rtcSlowSrc) {
+      const clockUpdates: Record<string, unknown> = {};
+      if (cpuFreqMhz) clockUpdates.cpuFreqMhz = cpuFreqMhz;
+      if (xtalMhz) clockUpdates.xtalMhz = xtalMhz;
+      if (flashFreqMhz) clockUpdates.flashFreqMhz = flashFreqMhz;
+      if (flashMode) clockUpdates.flashMode = flashMode;
+      if (rtcSlowSrc) clockUpdates.rtcSlowSrc = rtcSlowSrc;
+      db.update(schema.clockConfigs).set(clockUpdates).where(eq(schema.clockConfigs.projectId, projectId)).run();
+    }
+  });
 
   logger.info('kconfigSync', 'Imported sdkconfig', {
     projectId,
+    target: effectiveTarget,
     importedKeys,
+    upsertedKeys: toUpsert.size,
+    deletedKeys: toDelete.size,
     skippedLines,
     warningCount: warnings.length,
     updatedTarget,
     cpuFreqMhz,
+    flashSizeMb,
+    psramMode,
   });
 
   return { importedKeys, skippedLines, warnings, updatedTarget, cpuFreqMhz };
@@ -330,16 +510,18 @@ export function importPartitionsCsv(
   });
 
   if (parsed.length > 0) {
-    db.delete(schema.partitions).where(eq(schema.partitions.projectId, projectId)).run();
-    parsed.forEach((p, idx) => {
-      db.insert(schema.partitions)
-        .values({
-          id: uid(),
-          projectId,
-          ...p,
-          orderIndex: idx,
-        })
-        .run();
+    db.transaction(() => {
+      db.delete(schema.partitions).where(eq(schema.partitions.projectId, projectId)).run();
+      parsed.forEach((p, idx) => {
+        db.insert(schema.partitions)
+          .values({
+            id: uid(),
+            projectId,
+            ...p,
+            orderIndex: idx,
+          })
+          .run();
+      });
     });
   } else {
     warnings.push('No valid partitions were parsed; existing partition table was preserved.');

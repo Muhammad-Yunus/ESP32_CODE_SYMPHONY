@@ -585,11 +585,11 @@ export default function App() {
             No project saved yet · Click <strong>Create New Project</strong> to get started
           </div>
         )}
-        <div className="text-slate-600">
-          {env?.detected
-            ? `ESP-IDF ${env.idfVersion || ''} detected · Open generated project in VS Code to build/flash`
-            : 'Pure Visual Configurator & Codegen · Compile & flash in VS Code + ESP-IDF'}
-        </div>
+        {env?.detected && (
+          <div className="text-slate-600">
+            {`ESP-IDF ${env.idfVersion || ''} detected · Open generated project in VS Code to build/flash`}
+          </div>
+        )}
       </footer>
 
       {/* Toast Notification */}

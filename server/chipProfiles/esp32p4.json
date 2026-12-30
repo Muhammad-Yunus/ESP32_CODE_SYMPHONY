@@ -176,6 +176,90 @@
           "isRtcWakeup": false
         }
       ]
+    },
+    {
+      "id": "Waveshare ESP32-P4-NANO",
+      "name": "Waveshare ESP32-P4-NANO",
+      "chipTarget": "esp32p4",
+      "module": "ESP32-P4NRW32 + C6-MINI-1",
+      "flashSizeMb": 16,
+      "psramMode": "hex",
+      "psramSizeMb": 32,
+      "description": "Compact Waveshare ESP32-P4 board with dual 2x13 GPIO headers (28 IOs), ESP32-C6-MINI-1 Wi-Fi 6 / BT 5 companion, 100M Ethernet, USB-A OTG, MIPI-CSI/DSI, and ES8311 audio",
+      "defaultPins": [
+        {
+          "gpioNum": 37,
+          "peripheral": "UART0",
+          "signal": "UART0_TXD",
+          "ioMode": "output",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 38,
+          "peripheral": "UART0",
+          "signal": "UART0_RXD",
+          "ioMode": "input",
+          "pullMode": "pullup",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 7,
+          "peripheral": "I2C0",
+          "signal": "I2C0_SDA",
+          "ioMode": "open_drain",
+          "pullMode": "pullup",
+          "driveStrength": 2,
+          "isRtcWakeup": true
+        },
+        {
+          "gpioNum": 8,
+          "peripheral": "I2C0",
+          "signal": "I2C0_SCL",
+          "ioMode": "open_drain",
+          "pullMode": "pullup",
+          "driveStrength": 2,
+          "isRtcWakeup": true
+        },
+        {
+          "gpioNum": 16,
+          "peripheral": "ADC1",
+          "signal": "ADC1_CH0",
+          "ioMode": "analog",
+          "pullMode": "none",
+          "driveStrength": 2,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 18,
+          "peripheral": "SDIO",
+          "signal": "HOSTED_CLK",
+          "ioMode": "output",
+          "pullMode": "none",
+          "driveStrength": 3,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 19,
+          "peripheral": "SDIO",
+          "signal": "HOSTED_CMD",
+          "ioMode": "input_output",
+          "pullMode": "pullup",
+          "driveStrength": 3,
+          "isRtcWakeup": false
+        },
+        {
+          "gpioNum": 52,
+          "peripheral": "EMAC",
+          "signal": "RMII_TXD0",
+          "ioMode": "output",
+          "pullMode": "none",
+          "driveStrength": 3,
+          "isRtcWakeup": false
+        }
+      ]
     }
   ],
   "pins": [

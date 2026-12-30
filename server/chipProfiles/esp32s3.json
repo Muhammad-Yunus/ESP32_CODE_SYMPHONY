@@ -338,6 +338,7 @@
       "functions": [
         "GPIO",
         "I2C0_SCL",
+        "I2C0_SDA",
         "ADC1_CH4",
         "TOUCH5"
       ]

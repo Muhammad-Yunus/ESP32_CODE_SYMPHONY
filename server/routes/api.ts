@@ -14,6 +14,7 @@ import * as schema from '../db/schema.ts';
 import { getAllChipProfiles, getChipProfile, isValidChipTarget } from '../chipProfiles/index.ts';
 import { computeEstimatesAndWarnings } from '../services/resourceEstimator.ts';
 import {
+  auditProjectAlignment,
   generateArtifacts,
   loadExistingProjectFiles,
   writeArtifactsToWorkspace,
@@ -375,6 +376,14 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       db.insert(schema.pinAssignments).values({ id: uid(), projectId, ...parsed.data }).run();
     }
     touchProject(projectId);
+    logger.info('config', 'Updated pin assignment', {
+      projectId,
+      gpioNum: parsed.data.gpioNum,
+      peripheral: parsed.data.peripheral,
+      signal: parsed.data.signal,
+      userLabel: parsed.data.userLabel,
+      ioMode: parsed.data.ioMode,
+    });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -391,6 +400,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       .where(and(eq(schema.pinAssignments.projectId, projectId), eq(schema.pinAssignments.gpioNum, gpioNum)))
       .run();
     touchProject(projectId);
+    logger.info('config', 'Deleted pin assignment', { projectId, gpioNum });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -431,6 +441,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       })
       .run();
     touchProject(projectId);
+    logger.info('config', 'Created RTOS task', { projectId, name: safeName, coreAffinity: core, stackSize: parsed.data.stackSize, priority: parsed.data.priority });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -463,6 +474,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       .where(and(eq(schema.rtosTasks.id, taskId), eq(schema.rtosTasks.projectId, projectId)))
       .run();
     touchProject(projectId);
+    logger.info('config', 'Updated RTOS task', { projectId, taskId, updates });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -474,6 +486,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       .where(and(eq(schema.rtosTasks.id, String(req.params.taskId)), eq(schema.rtosTasks.projectId, projectId)))
       .run();
     touchProject(projectId);
+    logger.info('config', 'Deleted RTOS task', { projectId, taskId: String(req.params.taskId) });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -637,6 +650,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
     }
     db.update(schema.clockConfigs).set(parsed.data).where(eq(schema.clockConfigs.projectId, projectId)).run();
     touchProject(projectId);
+    logger.info('config', 'Updated clock config', { projectId, ...parsed.data });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -853,6 +867,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
     }
     db.update(schema.sleepConfigs).set(parsed.data).where(eq(schema.sleepConfigs.projectId, projectId)).run();
     touchProject(projectId);
+    logger.info('config', 'Updated sleep config', { projectId, mode: parsed.data.mode, wakeupSourcesJson: parsed.data.wakeupSourcesJson });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -886,6 +901,13 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       db.insert(schema.kconfigOverrides).values({ id: uid(), projectId, ...parsed.data }).run();
     }
     touchProject(projectId);
+    logger.info('config', 'Updated Kconfig override', {
+      projectId,
+      key: parsed.data.key,
+      value: parsed.data.value,
+      prevValue: existing?.value ?? null,
+      category: parsed.data.category,
+    });
     emitUpdated(projectId);
     res.json(loadFullProjectState(projectId));
   });
@@ -954,6 +976,30 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
     });
   });
 
+  // End-to-end 1:1 Config <-> Codegen Alignment Audit
+  router.get('/projects/:id/audit', (req: Request, res: Response) => {
+    const state = loadFullProjectState(String(req.params.id));
+    if (!state) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    let safeDir: string | undefined;
+    try {
+      safeDir = resolveSafeWorkspacePath(state.project.workspacePath);
+    } catch (err) {
+      logger.warn('audit', 'Could not resolve workspacePath during audit', {
+        projectId: state.project.id,
+        error: (err as Error).message,
+      });
+    }
+    const report = auditProjectAlignment(state, safeDir);
+    res.json({
+      ...report,
+      hardwareWarnings: state.warnings,
+      estimates: state.estimates,
+    });
+  });
+
   // Sync / Generate ESP-IDF Artifacts to External Workspace
   router.post('/projects/:id/sync', (req: Request, res: Response) => {
     const projectId = String(req.params.id);
@@ -970,12 +1016,15 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       const result = writeArtifactsToWorkspace(safeDir, state, preserveUserCode);
       const durationMs = Date.now() - startTime;
       const summaryParts = [
-        `Wrote ${result.writtenFiles.length} ESP-IDF files to ${safeDir}`,
+        `Synced ${result.writtenFiles.length} ESP-IDF files (${result.changedFiles.length} updated, ${result.unchangedFiles.length} unchanged) to ${safeDir}`,
         `${result.preservedBlocksCount} USER CODE block(s) preserved`,
       ];
       if (result.removedFiles.length > 0) summaryParts.push(`${result.removedFiles.length} obsolete removed`);
       if (result.backedUpFiles.length > 0) summaryParts.push(`${result.backedUpFiles.length} backed up`);
       if (result.skippedFiles.length > 0) summaryParts.push(`${result.skippedFiles.length} skipped`);
+      if (result.kconfigAdjustments.length > 0) {
+        summaryParts.push(`${result.kconfigAdjustments.length} Kconfig adjustment(s)`);
+      }
       const summaryMsg = summaryParts.join(' · ');
 
       db.insert(schema.buildLogs)
@@ -1012,11 +1061,14 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         ok: true,
         workspacePath: safeDir,
         writtenFiles: result.writtenFiles,
+        changedFiles: result.changedFiles,
+        unchangedFiles: result.unchangedFiles,
         removedFiles: result.removedFiles,
         backedUpFiles: result.backedUpFiles,
         skippedFiles: result.skippedFiles,
         orphanedUserBlocks: result.orphanedUserBlocks,
         preservedBlocksCount: result.preservedBlocksCount,
+        kconfigAdjustments: result.kconfigAdjustments,
         staleSdkconfig: result.staleSdkconfig,
         ...(result.backupDir ? { backupDir: result.backupDir } : {}),
         warnings: result.warnings,

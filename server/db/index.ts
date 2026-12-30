@@ -205,6 +205,51 @@ export function initDatabase() {
     "UPDATE pin_assignments SET user_label = 'LED_OUT', signal = 'GPIO' WHERE peripheral = 'GPIO' AND signal = 'LED_OUT' AND user_label = ''"
   );
 
+  // Idempotent Kconfig migrations for deprecated/renamed ESP-IDF v5/v6 symbols
+  const hostedMigrated = sqlite
+    .prepare(
+      `UPDATE kconfig_overrides
+       SET key = 'CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE'
+       WHERE key = 'CONFIG_ESP_HOSTED_SDIO_SUPPORT'
+         AND NOT EXISTS (
+           SELECT 1 FROM kconfig_overrides o2
+           WHERE o2.project_id = kconfig_overrides.project_id
+             AND o2.key = 'CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE'
+         )`
+    )
+    .run();
+  const hostedRemoved = sqlite
+    .prepare("DELETE FROM kconfig_overrides WHERE key = 'CONFIG_ESP_HOSTED_SDIO_SUPPORT'")
+    .run();
+  if (hostedMigrated.changes > 0 || hostedRemoved.changes > 0) {
+    logger.info('db', 'Migrated legacy CONFIG_ESP_HOSTED_SDIO_SUPPORT overrides', {
+      renamed: hostedMigrated.changes,
+      removedDuplicates: hostedRemoved.changes,
+    });
+  }
+
+  const baudMigrated = sqlite
+    .prepare(
+      `UPDATE kconfig_overrides
+       SET key = 'CONFIG_ESP_CONSOLE_UART_BAUDRATE'
+       WHERE key = 'CONFIG_ESPTOOLPY_MONITOR_BAUD'
+         AND NOT EXISTS (
+           SELECT 1 FROM kconfig_overrides o2
+           WHERE o2.project_id = kconfig_overrides.project_id
+             AND o2.key = 'CONFIG_ESP_CONSOLE_UART_BAUDRATE'
+         )`
+    )
+    .run();
+  const baudRemoved = sqlite
+    .prepare("DELETE FROM kconfig_overrides WHERE key = 'CONFIG_ESPTOOLPY_MONITOR_BAUD'")
+    .run();
+  if (baudMigrated.changes > 0 || baudRemoved.changes > 0) {
+    logger.info('db', 'Migrated deprecated CONFIG_ESPTOOLPY_MONITOR_BAUD overrides', {
+      renamed: baudMigrated.changes,
+      removedDuplicates: baudRemoved.changes,
+    });
+  }
+
   const existing = db.select().from(schema.projects).all();
   if (existing.length > 0) {
     // Re-anchor any foreign-OS workspace paths saved in app.sqlite (e.g. Linux DB opened on Windows)
@@ -235,6 +280,14 @@ export function buildDefaultPartitions(projectId: string, flashSizeMb: number) {
     { name: 'phy_init', type: 'data', subtype: 'phy', offsetHex: '0x00F000', sizeBytes: 4 * 1024, flags: '' },
     { name: 'otadata', type: 'data', subtype: 'ota', offsetHex: '0x010000', sizeBytes: 8 * 1024, flags: '' },
   ];
+
+  if (flashSizeMb <= 2) {
+    return [
+      ...base,
+      { name: 'factory', type: 'app', subtype: 'factory', offsetHex: '0x020000', sizeBytes: 1280 * 1024, flags: '' },
+      { name: 'spiffs', type: 'data', subtype: 'spiffs', offsetHex: '0x160000', sizeBytes: 512 * 1024, flags: '' },
+    ].map((p, idx) => ({ id: uid(), projectId, ...p, orderIndex: idx }));
+  }
 
   if (flashSizeMb <= 4) {
     return [
@@ -285,39 +338,9 @@ export function seedDefaultProject(
   const effectivePreset =
     presetId === 'thread_zigbee' && !profile.wireless.ieee802154 ? 'empty' : presetId;
 
-  db.insert(schema.projects).values({
-    id: projectId,
-    name: safeName,
-    chipTarget,
-    boardPreset: board.id,
-    workspacePath,
-    idfPath,
-    flashSizeMb: board.flashSizeMb,
-    psramMode: board.psramMode,
-    updatedAt: now,
-  }).run();
-
-  // Core Essentials (always initialized for every project — plain or preset):
-  // 1. Standard flash partition table sized for board Flash
-  for (const part of buildDefaultPartitions(projectId, board.flashSizeMb)) {
-    db.insert(schema.partitions).values(part).run();
-  }
-
-  // 2. Real per-chip root oscillator & core clock defaults
   const defaultRcFast = profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M';
   const defaultRcSlow = profile.rcSlowKhz === 150 ? 'RC_SLOW_150K' : 'RC_SLOW_136K';
-  db.insert(schema.clockConfigs).values({
-    id: uid(),
-    projectId,
-    xtalMhz: profile.defaultXtalMhz,
-    cpuFreqMhz: profile.maxCpuFreqMhz,
-    apbFreqMhz: profile.apbFreqMhz,
-    rtcFastSrc: defaultRcFast,
-    rtcSlowSrc: 'XTAL_32K',
-    flashFreqMhz: 80,
-    flashMode: chipTarget === 'esp32p4' ? 'qio' : 'dio',
-  }).run();
-
+  const defaultCpuFreqMhz = chipTarget === 'esp32p4' ? 360 : profile.maxCpuFreqMhz;
   const isDual = profile.cores > 1;
   const baseKconfigs: Array<{ key: string; value: string; category: string }> = [
     { key: 'CONFIG_FREERTOS_HZ', value: '1000', category: 'system' },
@@ -336,10 +359,42 @@ export function seedDefaultProject(
     ...(!profile.wireless.internalRadio
       ? [
           { key: 'CONFIG_ESP_HOSTED_ENABLED', value: 'n', category: 'wireless' },
-          { key: 'CONFIG_ESP_HOSTED_SDIO_SUPPORT', value: 'n', category: 'wireless' },
+          { key: 'CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', value: 'n', category: 'wireless' },
         ]
       : []),
   ];
+
+  const txSeed = sqlite.transaction(() => {
+    db.insert(schema.projects).values({
+      id: projectId,
+      name: safeName,
+      chipTarget,
+      boardPreset: board.id,
+      workspacePath,
+      idfPath,
+      flashSizeMb: board.flashSizeMb,
+      psramMode: board.psramMode,
+      updatedAt: now,
+    }).run();
+
+    // Core Essentials (always initialized for every project — plain or preset):
+    // 1. Standard flash partition table sized for board Flash
+    for (const part of buildDefaultPartitions(projectId, board.flashSizeMb)) {
+      db.insert(schema.partitions).values(part).run();
+    }
+
+    // 2. Real per-chip root oscillator & core clock defaults
+    db.insert(schema.clockConfigs).values({
+      id: uid(),
+      projectId,
+      xtalMhz: profile.defaultXtalMhz,
+      cpuFreqMhz: defaultCpuFreqMhz,
+      apbFreqMhz: profile.apbFreqMhz,
+      rtcFastSrc: defaultRcFast,
+      rtcSlowSrc: 'XTAL_32K',
+      flashFreqMhz: 80,
+      flashMode: chipTarget === 'esp32p4' ? 'qio' : 'dio',
+    }).run();
 
   const kconfigMap = new Map<string, { value: string; category: string }>();
   for (const kc of baseKconfigs) kconfigMap.set(kc.key, { value: kc.value, category: kc.category });
@@ -375,7 +430,7 @@ export function seedDefaultProject(
       setKc('CONFIG_LWIP_TCP_WND_DEFAULT', '5760', 'lwip');
     } else {
       setKc('CONFIG_ESP_HOSTED_ENABLED', 'y', 'wireless');
-      setKc('CONFIG_ESP_HOSTED_SDIO_SUPPORT', 'y', 'wireless');
+      setKc('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', 'y', 'wireless');
       setKc('CONFIG_LWIP_MAX_SOCKETS', '16', 'lwip');
       db.insert(schema.managedComponents).values([
         { id: uid(), projectId, registryName: 'espressif/esp_hosted', versionConstraint: '^1.2.0' },
@@ -628,15 +683,17 @@ export function seedDefaultProject(
     sleepMs: 59750,
   }).run();
 
-  for (const [key, entry] of kconfigMap.entries()) {
-    db.insert(schema.kconfigOverrides).values({
-      id: uid(),
-      projectId,
-      key,
-      value: entry.value,
-      category: entry.category,
-    }).run();
-  }
+    for (const [key, entry] of kconfigMap.entries()) {
+      db.insert(schema.kconfigOverrides).values({
+        id: uid(),
+        projectId,
+        key,
+        value: entry.value,
+        category: entry.category,
+      }).run();
+    }
+  });
+  txSeed();
 
   logger.info('db', 'Initialized new project', {
     projectId,
@@ -644,6 +701,7 @@ export function seedDefaultProject(
     chipTarget,
     board: board.id,
     preset: effectivePreset,
+    defaultCpuFreqMhz,
     defaultRcSlow,
   });
   return projectId;
@@ -656,55 +714,57 @@ export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, 
   const board = profile.boards.find((b) => b.id === boardPresetId) || profile.boards[0];
   const now = new Date().toISOString();
 
-  db.update(schema.projects)
-    .set({
-      chipTarget: newTarget,
-      boardPreset: board.id,
-      flashSizeMb: board.flashSizeMb,
-      psramMode: board.psramMode,
-      updatedAt: now,
-    })
-    .where(eq(schema.projects.id, projectId))
-    .run();
-
-  // Only clear pin assignments if the MCU target silicon actually changed (never inject unsolicited default pins)
-  if (chipChanged) {
-    db.delete(schema.pinAssignments).where(eq(schema.pinAssignments.projectId, projectId)).run();
-  }
-
-  // Lock FreeRTOS tasks to Core 0 on single-core chips
-  if (profile.cores === 1) {
-    db.update(schema.rtosTasks)
-      .set({ coreAffinity: 0 })
-      .where(eq(schema.rtosTasks.projectId, projectId))
+  const nextDefaultCpuFreq = newTarget === 'esp32p4' ? 360 : profile.maxCpuFreqMhz;
+  const txSwitch = sqlite.transaction(() => {
+    db.update(schema.projects)
+      .set({
+        chipTarget: newTarget,
+        boardPreset: board.id,
+        flashSizeMb: board.flashSizeMb,
+        psramMode: board.psramMode,
+        updatedAt: now,
+      })
+      .where(eq(schema.projects.id, projectId))
       .run();
-  }
 
-  // Update clock config limits & root oscillators
-  const existingClock = db.select().from(schema.clockConfigs).where(eq(schema.clockConfigs.projectId, projectId)).get();
-  const nextRtcFast = profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M';
-  const nextRtcSlow =
-    existingClock?.rtcSlowSrc === 'XTAL_32K'
-      ? 'XTAL_32K'
-      : profile.rcSlowKhz === 150
-      ? 'RC_SLOW_150K'
-      : 'RC_SLOW_136K';
-  const nextFlashFreq =
-    existingClock && profile.flashFreqOptionsMhz.includes(existingClock.flashFreqMhz)
-      ? existingClock.flashFreqMhz
-      : 80;
-  db.update(schema.clockConfigs)
-    .set({
-      xtalMhz: profile.defaultXtalMhz,
-      cpuFreqMhz: profile.maxCpuFreqMhz,
-      apbFreqMhz: profile.apbFreqMhz,
-      rtcFastSrc: nextRtcFast,
-      rtcSlowSrc: nextRtcSlow,
-      flashFreqMhz: nextFlashFreq,
-      flashMode: newTarget === 'esp32p4' ? 'qio' : 'dio',
-    })
-    .where(eq(schema.clockConfigs.projectId, projectId))
-    .run();
+    // Only clear pin assignments if the MCU target silicon actually changed (never inject unsolicited default pins)
+    if (chipChanged) {
+      db.delete(schema.pinAssignments).where(eq(schema.pinAssignments.projectId, projectId)).run();
+    }
+
+    // Lock FreeRTOS tasks to Core 0 on single-core chips
+    if (profile.cores === 1) {
+      db.update(schema.rtosTasks)
+        .set({ coreAffinity: 0 })
+        .where(eq(schema.rtosTasks.projectId, projectId))
+        .run();
+    }
+
+    // Update clock config limits & root oscillators
+    const existingClock = db.select().from(schema.clockConfigs).where(eq(schema.clockConfigs.projectId, projectId)).get();
+    const nextRtcFast = profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M';
+    const nextRtcSlow =
+      existingClock?.rtcSlowSrc === 'XTAL_32K'
+        ? 'XTAL_32K'
+        : profile.rcSlowKhz === 150
+        ? 'RC_SLOW_150K'
+        : 'RC_SLOW_136K';
+    const nextFlashFreq =
+      existingClock && profile.flashFreqOptionsMhz.includes(existingClock.flashFreqMhz)
+        ? existingClock.flashFreqMhz
+        : 80;
+    db.update(schema.clockConfigs)
+      .set({
+        xtalMhz: profile.defaultXtalMhz,
+        cpuFreqMhz: nextDefaultCpuFreq,
+        apbFreqMhz: profile.apbFreqMhz,
+        rtcFastSrc: nextRtcFast,
+        rtcSlowSrc: nextRtcSlow,
+        flashFreqMhz: nextFlashFreq,
+        flashMode: newTarget === 'esp32p4' ? 'qio' : 'dio',
+      })
+      .where(eq(schema.clockConfigs.projectId, projectId))
+      .run();
 
   // Trim or remove DMA channels incompatible with new target
   const currentDma = db.select().from(schema.dmaChannels).where(eq(schema.dmaChannels.projectId, projectId)).all();
@@ -808,20 +868,22 @@ export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, 
     upsertKc('CONFIG_BT_ENABLED', 'n', 'wireless');
     upsertKc('CONFIG_BT_NIMBLE_ENABLED', 'n', 'wireless');
     upsertKc('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
-  } else {
-    upsertKc('CONFIG_ESP_HOSTED_ENABLED', 'n', 'wireless');
-    upsertKc('CONFIG_ESP_HOSTED_SDIO_SUPPORT', 'n', 'wireless');
-  }
+    } else {
+      upsertKc('CONFIG_ESP_HOSTED_ENABLED', 'n', 'wireless');
+      upsertKc('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', 'n', 'wireless');
+    }
 
-  // Remove ESP-Hosted managed components if switching to internal-radio chip
-  if (profile.wireless.internalRadio) {
-    const comps = db.select().from(schema.managedComponents).where(eq(schema.managedComponents.projectId, projectId)).all();
-    for (const c of comps) {
-      if (c.registryName === 'espressif/esp_hosted' || c.registryName === 'espressif/esp_wifi_remote') {
-        db.delete(schema.managedComponents).where(eq(schema.managedComponents.id, c.id)).run();
+    // Remove ESP-Hosted managed components if switching to internal-radio chip
+    if (profile.wireless.internalRadio) {
+      const comps = db.select().from(schema.managedComponents).where(eq(schema.managedComponents.projectId, projectId)).all();
+      for (const c of comps) {
+        if (c.registryName === 'espressif/esp_hosted' || c.registryName === 'espressif/esp_wifi_remote') {
+          db.delete(schema.managedComponents).where(eq(schema.managedComponents.id, c.id)).run();
+        }
       }
     }
-  }
+  });
+  txSwitch();
 
   logger.info('db', 'Switched project chip target & reconciled peripherals', {
     projectId,
@@ -829,5 +891,6 @@ export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, 
     board: board.id,
     chipChanged,
     cores: profile.cores,
+    defaultCpuFreqMhz: nextDefaultCpuFreq,
   });
 }
