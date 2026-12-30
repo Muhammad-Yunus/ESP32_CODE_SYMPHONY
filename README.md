@@ -44,9 +44,9 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/pinout-view-esp32p4.png" alt="Pinout View — ESP32-P4-Function-EV-Board" width="100%" />
+  <img src="docs/pinout-view-esp32s3-devkit.png" alt="Pinout View — ESP32-S3-DevKitC-1" width="100%" />
   <br />
-  <sub><b>Pinout & Configuration (ESP32-P4-Function-EV-Board)</b> — Interactive PCB canvas with 45° routed traces, I2C0/ADC1/HOSTED pin mapping, and live inspector.</sub>
+  <sub><b>Pinout & Configuration (ESP32-S3-DevKitC-1)</b> — Interactive PCB canvas with 45° routed traces, I2C0/ADC1 pin mapping, and live inspector.</sub>
 </p>
 
 <table>
@@ -132,7 +132,7 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 │   ├── clock-configuration.png
 │   ├── code-generator-viewer.png
 │   ├── memory-partitions.png
-│   ├── pinout-view-esp32p4.png
+│   ├── pinout-view-esp32s3-devkit.png
 │   ├── pinout-view-s3.png
 │   ├── project-manager-settings.png
 │   ├── project-workspace.png
