@@ -334,9 +334,9 @@ export const BOARD_PRESET_VISUAL_CONFIGS: Record<string, BoardVisualConfig> = {
   'Waveshare ESP32-P4-NANO': {
     image: '/assets/boards/waveshare-esp32-p4-nano.jpeg',
     aspectClass: 'aspect-square',
-    svgWidth: 1620,
+    svgWidth: 1780,
     svgHeight: 920,
-    imgRect: { x: 520, y: 170, w: 580, h: 580 },
+    imgRect: { x: 600, y: 170, w: 580, h: 580 },
     pins: [
       // Left 2x13 header (top near MIC → bottom near RESET/BOOT)
       // Row 0: GND/GND | Row 1: C5_BOOT/USBD_N | Row 2: C5_U0TXD/USBD_P
@@ -356,23 +356,23 @@ export const BOARD_PRESET_VISUAL_CONFIGS: Record<string, BoardVisualConfig> = {
       // Row 0: IO36/GND | Row 1: IO33/IO32 | Row 2: IO27/IO26 | Row 3: GND/IO25 | Row 4: IO24/3V3
       // Row 5: IO22/IO21 | Row 6: GND/IO20 | Row 7: IO4/IO5 | Row 8: IO38/GND | Row 9: IO37/IO23
       // Row 10: GND/IO8 | Row 11: 5V/IO7 | Row 12: 5V/3V3
-      { gpio: 36, silkscreen: 'IO36', x: 88.20, y: 32.56, side: 'right', calloutY: 3.0,  innerRow: true },
-      { gpio: 33, silkscreen: 'IO33', x: 88.20, y: 36.52, side: 'right', calloutY: 9.0,  innerRow: true, exitSide: 'up' },
-      { gpio: 32, silkscreen: 'IO32', x: 92.10, y: 36.52, side: 'right', calloutY: 15.0 },
-      { gpio: 27, silkscreen: 'IO27', x: 88.20, y: 40.22, side: 'right', calloutY: 21.0, innerRow: true, exitSide: 'up' },
-      { gpio: 26, silkscreen: 'IO26', x: 92.10, y: 40.22, side: 'right', calloutY: 27.0 },
-      { gpio: 25, silkscreen: 'IO25', x: 92.10, y: 44.13, side: 'right', calloutY: 33.0 },
-      { gpio: 24, silkscreen: 'IO24', x: 88.20, y: 47.83, side: 'right', calloutY: 39.0, innerRow: true },
-      { gpio: 22, silkscreen: 'IO22', x: 88.20, y: 51.73, side: 'right', calloutY: 45.0, innerRow: true, exitSide: 'up' },
+      { gpio: 36, silkscreen: 'IO36', x: 88.20, y: 32.56, side: 'right', calloutY: 7.0,  innerRow: true },
+      { gpio: 33, silkscreen: 'IO33', x: 88.20, y: 36.52, side: 'right', calloutY: 12.5, innerRow: true, exitSide: 'up' },
+      { gpio: 32, silkscreen: 'IO32', x: 92.10, y: 36.52, side: 'right', calloutY: 18.0 },
+      { gpio: 27, silkscreen: 'IO27', x: 88.20, y: 40.22, side: 'right', calloutY: 23.5, innerRow: true, exitSide: 'up' },
+      { gpio: 26, silkscreen: 'IO26', x: 92.10, y: 40.22, side: 'right', calloutY: 29.0 },
+      { gpio: 25, silkscreen: 'IO25', x: 92.10, y: 44.13, side: 'right', calloutY: 34.5 },
+      { gpio: 24, silkscreen: 'IO24', x: 88.20, y: 47.83, side: 'right', calloutY: 40.0, innerRow: true },
+      { gpio: 22, silkscreen: 'IO22', x: 88.20, y: 51.73, side: 'right', calloutY: 45.5, innerRow: true, exitSide: 'up' },
       { gpio: 21, silkscreen: 'IO21', x: 92.10, y: 51.73, side: 'right', calloutY: 51.0 },
-      { gpio: 20, silkscreen: 'IO20', x: 92.10, y: 55.45, side: 'right', calloutY: 57.0 },
-      { gpio: 4,  silkscreen: 'IO4',  x: 88.20, y: 59.33, side: 'right', calloutY: 63.0, innerRow: true, exitSide: 'up' },
-      { gpio: 5,  silkscreen: 'IO5',  x: 92.10, y: 59.33, side: 'right', calloutY: 69.0 },
-      { gpio: 38, silkscreen: 'RX0',  x: 88.20, y: 63.03, side: 'right', calloutY: 75.0, innerRow: true },
-      { gpio: 37, silkscreen: 'TX0',  x: 88.20, y: 66.98, side: 'right', calloutY: 81.0, innerRow: true, exitSide: 'up' },
-      { gpio: 23, silkscreen: 'IO23', x: 92.10, y: 66.98, side: 'right', calloutY: 87.0 },
-      { gpio: 8,  silkscreen: 'SCL',  x: 92.10, y: 70.64, side: 'right', calloutY: 93.0 },
-      { gpio: 7,  silkscreen: 'SDA',  x: 92.10, y: 74.61, side: 'right', calloutY: 98.5 },
+      { gpio: 20, silkscreen: 'IO20', x: 92.10, y: 55.45, side: 'right', calloutY: 56.5 },
+      { gpio: 4,  silkscreen: 'IO4',  x: 88.20, y: 59.33, side: 'right', calloutY: 62.0, innerRow: true, exitSide: 'up' },
+      { gpio: 5,  silkscreen: 'IO5',  x: 92.10, y: 59.33, side: 'right', calloutY: 67.5 },
+      { gpio: 38, silkscreen: 'RX0',  x: 88.20, y: 63.03, side: 'right', calloutY: 73.0, innerRow: true },
+      { gpio: 37, silkscreen: 'TX0',  x: 88.20, y: 66.98, side: 'right', calloutY: 78.5, innerRow: true, exitSide: 'up' },
+      { gpio: 23, silkscreen: 'IO23', x: 92.10, y: 66.98, side: 'right', calloutY: 84.0 },
+      { gpio: 8,  silkscreen: 'SCL',  x: 92.10, y: 70.64, side: 'right', calloutY: 89.5 },
+      { gpio: 7,  silkscreen: 'SDA',  x: 92.10, y: 74.61, side: 'right', calloutY: 95.0 },
     ],
   },
 };
