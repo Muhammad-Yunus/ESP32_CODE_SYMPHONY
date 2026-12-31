@@ -140,9 +140,9 @@ function loadFullProjectState(projectId: string): ProjectFullState | null {
     cpuFreqMhz: profile.id === 'esp32p4' ? 360 : profile.maxCpuFreqMhz,
     apbFreqMhz: profile.apbFreqMhz,
     rtcFastSrc: profile.rcFastMhz === 8 ? 'RC_FAST_8M' : 'RC_FAST_17_5M',
-    rtcSlowSrc: 'XTAL_32K',
+    rtcSlowSrc: profile.rcSlowKhz === 150 ? 'RC_SLOW_150K' : 'RC_SLOW_136K',
     flashFreqMhz: 80,
-    flashMode: profile.id === 'esp32p4' ? 'qio' : 'dio',
+    flashMode: 'dio',
   };
   const normalizedLogs = buildLogs.map((l) => ({
     ...l,
@@ -251,6 +251,8 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       name: z.string().min(1).max(64),
       chipTarget: z.string().refine(isValidChipTarget),
       boardPreset: z.string().optional(),
+      flashSizeMb: z.number().int().min(2).max(64).optional(),
+      psramMode: z.enum(['none', 'quad', 'octal', 'hex']).optional(),
       presetId: z
         .enum([
           'empty',
@@ -270,12 +272,36 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       res.status(400).json({ error: parsed.error.message });
       return;
     }
+    const profile = getChipProfile(parsed.data.chipTarget);
+    if (
+      parsed.data.flashSizeMb !== undefined &&
+      !profile.flashSizeOptionsMb.includes(parsed.data.flashSizeMb)
+    ) {
+      res.status(400).json({
+        error: `Flash size ${parsed.data.flashSizeMb}MB is invalid for ${profile.shortName}. Valid: ${profile.flashSizeOptionsMb.join(', ')}MB.`,
+      });
+      return;
+    }
+    if (
+      parsed.data.psramMode !== undefined &&
+      (!profile.psramModes.includes(parsed.data.psramMode) ||
+        (!profile.supportsPsram && parsed.data.psramMode !== 'none'))
+    ) {
+      res.status(400).json({
+        error: `PSRAM mode "${parsed.data.psramMode}" is unsupported on ${profile.shortName}. Valid: ${profile.psramModes.join(', ')}.`,
+      });
+      return;
+    }
     const id = seedDefaultProject(
       parsed.data.chipTarget,
       parsed.data.name,
       parsed.data.boardPreset,
       undefined,
-      parsed.data.presetId
+      parsed.data.presetId,
+      {
+        flashSizeMb: parsed.data.flashSizeMb,
+        psramMode: parsed.data.psramMode,
+      }
     );
     res.status(201).json(loadFullProjectState(id));
   });
@@ -312,6 +338,26 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
     if (parsed.data.chipTarget && parsed.data.chipTarget !== existing.chipTarget) {
       applyChipTargetSwitch(id, parsed.data.chipTarget, parsed.data.boardPreset);
     } else {
+      const profile = getChipProfile(existing.chipTarget);
+      if (
+        parsed.data.flashSizeMb !== undefined &&
+        !profile.flashSizeOptionsMb.includes(parsed.data.flashSizeMb)
+      ) {
+        res.status(400).json({
+          error: `Flash size ${parsed.data.flashSizeMb}MB is invalid for ${profile.shortName}. Valid: ${profile.flashSizeOptionsMb.join(', ')}MB.`,
+        });
+        return;
+      }
+      if (
+        parsed.data.psramMode !== undefined &&
+        (!profile.psramModes.includes(parsed.data.psramMode) ||
+          (!profile.supportsPsram && parsed.data.psramMode !== 'none'))
+      ) {
+        res.status(400).json({
+          error: `PSRAM mode "${parsed.data.psramMode}" is unsupported on ${profile.shortName}. Valid: ${profile.psramModes.join(', ')}.`,
+        });
+        return;
+      }
       const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
       if (parsed.data.name) updates.name = parsed.data.name.replace(/[^a-zA-Z0-9_-]/g, '_');
       if (parsed.data.boardPreset) updates.boardPreset = parsed.data.boardPreset;
@@ -327,6 +373,25 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         }
       }
       db.update(schema.projects).set(updates).where(eq(schema.projects.id, id)).run();
+
+      // Re-fit partition table if user reduced Flash size below current layout end
+      if (parsed.data.flashSizeMb && parsed.data.flashSizeMb < existing.flashSizeMb) {
+        const currentParts = db
+          .select()
+          .from(schema.partitions)
+          .where(eq(schema.partitions.projectId, id))
+          .all();
+        const maxEndBytes = currentParts.reduce(
+          (maxEnd, p) => Math.max(maxEnd, parseInt(p.offsetHex, 16) + p.sizeBytes),
+          0
+        );
+        if (maxEndBytes > parsed.data.flashSizeMb * 1024 * 1024) {
+          db.delete(schema.partitions).where(eq(schema.partitions.projectId, id)).run();
+          for (const part of buildDefaultPartitions(id, parsed.data.flashSizeMb)) {
+            db.insert(schema.partitions).values(part).run();
+          }
+        }
+      }
     }
 
     emitUpdated(id);

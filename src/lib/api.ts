@@ -44,6 +44,8 @@ export const api = {
     name: string;
     chipTarget: ChipTarget;
     boardPreset?: string;
+    flashSizeMb?: number;
+    psramMode?: 'none' | 'quad' | 'octal' | 'hex';
     presetId?: ProjectPresetId;
   }) => jsonReq<ProjectFullState>('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
   getProject: (id: string) => jsonReq<ProjectFullState>(`/api/projects/${id}`),

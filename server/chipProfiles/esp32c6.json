@@ -91,10 +91,28 @@
       "name": "ESP32-C6-DevKitC-1",
       "chipTarget": "esp32c6",
       "module": "ESP32-C6-WROOM-1",
-      "flashSizeMb": 8,
+      "flashSizeMb": 4,
       "psramMode": "none",
       "psramSizeMb": 0,
-      "description": "Wi-Fi 6 + Thread/Zigbee RISC-V dev board with LP core and 8MB Flash",
+      "description": "Wi-Fi 6 + Thread/Zigbee RISC-V dev board with LP core (no external PSRAM support)",
+      "memoryVariants": [
+        {
+          "id": "n4",
+          "label": "N4 · 4MB Flash (Safe Default)",
+          "flashSizeMb": 4,
+          "psramMode": "none",
+          "psramSizeMb": 0,
+          "isDefault": true,
+          "note": "Boots safely on both N4 (4MB) and N8 (8MB) boards; no PSRAM support"
+        },
+        {
+          "id": "n8",
+          "label": "N8 · 8MB Flash",
+          "flashSizeMb": 8,
+          "psramMode": "none",
+          "psramSizeMb": 0
+        }
+      ],
       "defaultPins": [
         {
           "gpioNum": 16,

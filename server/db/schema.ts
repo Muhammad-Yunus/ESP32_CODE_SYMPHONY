@@ -7,8 +7,8 @@ export const projects = sqliteTable('projects', {
   boardPreset: text('board_preset').notNull(),
   workspacePath: text('workspace_path').notNull(),
   idfPath: text('idf_path').notNull(),
-  flashSizeMb: integer('flash_size_mb').notNull().default(16),
-  psramMode: text('psram_mode').notNull().default('octal'),
+  flashSizeMb: integer('flash_size_mb').notNull().default(8),
+  psramMode: text('psram_mode').notNull().default('none'),
   updatedAt: text('updated_at').notNull(),
 });
 

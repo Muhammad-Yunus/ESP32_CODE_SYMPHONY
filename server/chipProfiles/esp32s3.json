@@ -97,10 +97,56 @@
       "name": "ESP32-S3-DevKitC-1",
       "chipTarget": "esp32s3",
       "module": "ESP32-S3-WROOM-1",
-      "flashSizeMb": 16,
-      "psramMode": "octal",
-      "psramSizeMb": 8,
-      "description": "Flagship ESP32-S3 dev board with 16MB QSPI Flash and 8MB Octal PSRAM",
+      "flashSizeMb": 8,
+      "psramMode": "none",
+      "psramSizeMb": 0,
+      "description": "ESP32-S3 dev board supporting N8/N16 (no PSRAM), N8R2 (Quad), and N8R8/N16R8/N32R8V (Octal) modules",
+      "memoryVariants": [
+        {
+          "id": "n8",
+          "label": "N8 · 8MB Flash · No PSRAM (Safe Default)",
+          "flashSizeMb": 8,
+          "psramMode": "none",
+          "psramSizeMb": 0,
+          "isDefault": true,
+          "note": "Boots safely on WROOM-1 & clones (e.g. YD-ESP32-S3) without PSRAM"
+        },
+        {
+          "id": "n16",
+          "label": "N16 · 16MB Flash · No PSRAM",
+          "flashSizeMb": 16,
+          "psramMode": "none",
+          "psramSizeMb": 0
+        },
+        {
+          "id": "n8r2",
+          "label": "N8R2 · 8MB Flash · 2MB Quad PSRAM",
+          "flashSizeMb": 8,
+          "psramMode": "quad",
+          "psramSizeMb": 2
+        },
+        {
+          "id": "n8r8",
+          "label": "N8R8 · 8MB Flash · 8MB Octal PSRAM",
+          "flashSizeMb": 8,
+          "psramMode": "octal",
+          "psramSizeMb": 8
+        },
+        {
+          "id": "n16r8",
+          "label": "N16R8 · 16MB Flash · 8MB Octal PSRAM",
+          "flashSizeMb": 16,
+          "psramMode": "octal",
+          "psramSizeMb": 8
+        },
+        {
+          "id": "n32r8v",
+          "label": "N32R8V · 32MB Flash · 8MB Octal PSRAM",
+          "flashSizeMb": 32,
+          "psramMode": "octal",
+          "psramSizeMb": 8
+        }
+      ],
       "defaultPins": [
         {
           "gpioNum": 4,

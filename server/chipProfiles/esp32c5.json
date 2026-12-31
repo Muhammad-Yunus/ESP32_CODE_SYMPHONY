@@ -94,10 +94,35 @@
       "name": "ESP32-C5-DevKitC-1",
       "chipTarget": "esp32c5",
       "module": "ESP32-C5-WROOM-1",
-      "flashSizeMb": 8,
-      "psramMode": "quad",
-      "psramSizeMb": 4,
+      "flashSizeMb": 4,
+      "psramMode": "none",
+      "psramSizeMb": 0,
       "description": "Dual-band 2.4/5 GHz Wi-Fi 6 + Thread/Zigbee RISC-V evaluation board",
+      "memoryVariants": [
+        {
+          "id": "n4",
+          "label": "N4 · 4MB Flash · No PSRAM (Safe Default)",
+          "flashSizeMb": 4,
+          "psramMode": "none",
+          "psramSizeMb": 0,
+          "isDefault": true,
+          "note": "Boots safely across all ESP32-C5 modules when PSRAM presence is uncertain"
+        },
+        {
+          "id": "n8r4",
+          "label": "N8R4 · 8MB Flash · 4MB Quad PSRAM",
+          "flashSizeMb": 8,
+          "psramMode": "quad",
+          "psramSizeMb": 4
+        },
+        {
+          "id": "n8r8",
+          "label": "N8R8 · 8MB Flash · 8MB Quad PSRAM",
+          "flashSizeMb": 8,
+          "psramMode": "quad",
+          "psramSizeMb": 8
+        }
+      ],
       "defaultPins": [
         {
           "gpioNum": 11,

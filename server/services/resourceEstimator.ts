@@ -150,10 +150,15 @@ export function computeEstimatesAndWarnings(input: {
   }
 
   const boardPreset = profile.boards.find((b) => b.id === input.project.boardPreset) || profile.boards[0];
+  const matchedVariant = boardPreset.memoryVariants?.find(
+    (v) => v.flashSizeMb === input.project.flashSizeMb && v.psramMode === input.project.psramMode
+  );
   const psramTotalMb =
     !profile.supportsPsram || input.project.psramMode === 'none'
       ? 0
-      : boardPreset.psramSizeMb || (input.project.psramMode === 'hex' ? 32 : input.project.psramMode === 'octal' ? 8 : 4);
+      : matchedVariant?.psramSizeMb ||
+        boardPreset.psramSizeMb ||
+        (input.project.psramMode === 'hex' ? 32 : input.project.psramMode === 'octal' ? 8 : 4);
   const psramUsedMb =
     psramTotalMb === 0
       ? 0
@@ -408,6 +413,41 @@ export function computeEstimatesAndWarnings(input: {
       area: 'clock',
       message: `Flash frequency ${input.clockConfig.flashFreqMhz}MHz is outside standard ${profile.shortName} options (${profile.flashFreqOptionsMhz.join('/')} MHz).`,
     });
+  } else if (input.clockConfig.flashFreqMhz >= 120) {
+    warnings.push({
+      id: 'clock-flash-120m',
+      severity: 'warning',
+      area: 'clock',
+      message: `Flash frequency ${input.clockConfig.flashFreqMhz}MHz can boot-loop on modules not rated for 120MHz timing. Drop to 80MHz if unstable.`,
+    });
+  }
+  if (input.clockConfig.flashMode === 'qio' || input.clockConfig.flashMode === 'qout') {
+    warnings.push({
+      id: 'clock-flash-qio',
+      severity: 'info',
+      area: 'clock',
+      message: `Flash mode ${input.clockConfig.flashMode.toUpperCase()} requires Quad I/O flash wiring; switch to DIO if the board fails to boot after flashing.`,
+    });
+  }
+  if (input.clockConfig.rtcSlowSrc === 'XTAL_32K') {
+    warnings.push({
+      id: 'clock-rtc-ext-crys',
+      severity: 'warning',
+      area: 'clock',
+      message: `External 32.768kHz crystal selected (CONFIG_RTC_CLK_SRC_EXT_CRYS=y). Dev boards without a soldered 32kHz crystal stall during boot calibration; prefer internal RC oscillator.`,
+    });
+  }
+  const isRiscV = ['esp32c3', 'esp32c6', 'esp32c5', 'esp32p4'].includes(profile.id);
+  if (isRiscV) {
+    const lowStackTasks = input.rtosTasks.filter((t) => t.enabled && t.stackSize < 3072);
+    if (lowStackTasks.length > 0) {
+      warnings.push({
+        id: 'rtos-low-stack-riscv',
+        severity: 'warning',
+        area: 'memory',
+        message: `Task(s) ${lowStackTasks.map((t) => `${t.name} (${t.stackSize}B)`).join(', ')} have small stacks on RISC-V (${profile.shortName}). Logging via ESP_LOGI/printf can trigger a stack-overflow reboot loop; recommend >= 4096B.`,
+      });
+    }
   }
 
   // Partition alignment, overlap, otadata & bounds checks (4KB data, 64KB app)

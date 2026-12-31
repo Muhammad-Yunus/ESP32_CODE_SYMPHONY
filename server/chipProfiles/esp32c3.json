@@ -93,7 +93,32 @@
       "flashSizeMb": 4,
       "psramMode": "none",
       "psramSizeMb": 0,
-      "description": "Entry-level single-core RISC-V wireless kit with 4MB Flash",
+      "description": "Entry-level single-core RISC-V wireless kit (no external PSRAM support)",
+      "memoryVariants": [
+        {
+          "id": "n4",
+          "label": "4MB Flash (Standard)",
+          "flashSizeMb": 4,
+          "psramMode": "none",
+          "psramSizeMb": 0,
+          "isDefault": true,
+          "note": "ESP32-C3 does not support external PSRAM"
+        },
+        {
+          "id": "n2",
+          "label": "2MB Flash",
+          "flashSizeMb": 2,
+          "psramMode": "none",
+          "psramSizeMb": 0
+        },
+        {
+          "id": "n8",
+          "label": "8MB Flash",
+          "flashSizeMb": 8,
+          "psramMode": "none",
+          "psramSizeMb": 0
+        }
+      ],
       "defaultPins": [
         {
           "gpioNum": 21,

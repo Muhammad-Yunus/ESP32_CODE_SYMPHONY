@@ -36,6 +36,16 @@ export interface PinCapability {
   defaultPeripheral?: string;
 }
 
+export interface BoardMemoryVariant {
+  id: string;
+  label: string;
+  flashSizeMb: number;
+  psramMode: 'none' | 'quad' | 'octal' | 'hex';
+  psramSizeMb: number;
+  isDefault?: boolean;
+  note?: string;
+}
+
 export interface BoardPreset {
   id: string;
   name: string;
@@ -44,6 +54,7 @@ export interface BoardPreset {
   flashSizeMb: number;
   psramMode: 'none' | 'quad' | 'octal' | 'hex';
   psramSizeMb: number;
+  memoryVariants?: BoardMemoryVariant[];
   description: string;
   defaultPins: Array<{
     gpioNum: number;

@@ -114,8 +114,16 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
         });
         if (!matches) return false;
       }
-      if (requirePsram && (!chip.supportsPsram || board.psramMode === 'none')) return false;
-      if (minFlashMb > 0 && board.flashSizeMb < minFlashMb) return false;
+      const hasPsramOption =
+        chip.supportsPsram &&
+        (board.psramMode !== 'none' ||
+          Boolean(board.memoryVariants?.some((v) => v.psramMode !== 'none')));
+      const maxFlashOption = Math.max(
+        board.flashSizeMb,
+        ...(board.memoryVariants?.map((v) => v.flashSizeMb) || [])
+      );
+      if (requirePsram && !hasPsramOption) return false;
+      if (minFlashMb > 0 && maxFlashOption < minFlashMb) return false;
       if (featureFilters.length > 0) {
         const ok = featureFilters.every((f) => {
           if (f === 'mipi') return Boolean(chip.features.mipiCsi || chip.features.mipiDsi);
@@ -401,6 +409,8 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
                       {featured.board.flashSizeMb}MB /{' '}
                       {featured.board.psramSizeMb > 0
                         ? `${featured.board.psramSizeMb}MB ${featured.board.psramMode.toUpperCase()}`
+                        : featured.board.memoryVariants?.some((v) => v.psramMode !== 'none')
+                        ? 'None (PSRAM opt.)'
                         : 'None'}
                     </div>
                   </div>
@@ -501,7 +511,11 @@ export function BoardSelectorPage({ chips, state, onSelectBoard }: BoardSelector
                         <td className="px-3 py-2 font-mono text-slate-600 whitespace-nowrap">{row.board.module}</td>
                         <td className="px-3 py-2 font-mono whitespace-nowrap">
                           {row.board.flashSizeMb}MB Flash
-                          {row.board.psramSizeMb > 0 ? ` · ${row.board.psramSizeMb}MB PSRAM` : ''}
+                          {row.board.psramSizeMb > 0
+                            ? ` · ${row.board.psramSizeMb}MB PSRAM`
+                            : row.board.memoryVariants?.length
+                            ? ` · ${row.board.memoryVariants.length} variants`
+                            : ''}
                         </td>
                         <td className="px-3 py-2 text-[11px] max-w-[210px] truncate">{row.chip.wireless.summary}</td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">

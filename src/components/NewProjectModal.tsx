@@ -26,6 +26,8 @@ export interface CreateProjectPayload {
   name: string;
   target: ChipTarget;
   boardPreset: string;
+  flashSizeMb?: number;
+  psramMode?: 'none' | 'quad' | 'octal' | 'hex';
   presetId?: ProjectPresetId;
   importConfig?: {
     kind: 'sdkconfig' | 'partitions';
@@ -55,6 +57,7 @@ export function NewProjectModal({
   const [name, setName] = useState('my_esp32_project');
   const [target, setTarget] = useState<ChipTarget>('esp32s3');
   const [boardPreset, setBoardPreset] = useState('');
+  const [memoryVariantId, setMemoryVariantId] = useState('');
   const [selectedPresetId, setSelectedPresetId] = useState<Exclude<ProjectPresetId, 'empty'>>('blink_led');
   const [importKind, setImportKind] = useState<'sdkconfig' | 'partitions'>('sdkconfig');
   const [importContent, setImportContent] = useState('');
@@ -67,6 +70,7 @@ export function NewProjectModal({
       // Jump straight to step 2 when launched directly via Import Config button
       setStep(initialMode === 'import' ? 2 : 1);
       setName('my_esp32_project');
+      setMemoryVariantId('');
       setSelectedPresetId('blink_led');
       setFormError(null);
       setImportContent('');
@@ -79,6 +83,14 @@ export function NewProjectModal({
     selectedProfile?.boards.find((b) => b.name === selectedProfile.defaultBoardPreset) ||
     selectedProfile?.boards[0];
   const resolvedBoard = resolvedBoardObj?.name || '';
+  const variants = resolvedBoardObj?.memoryVariants || [];
+  const defaultVariant =
+    variants.find((v) => v.isDefault) || variants[0];
+  const selectedVariant =
+    variants.find((v) => v.id === memoryVariantId) || defaultVariant;
+  const effectiveFlashMb = selectedVariant?.flashSizeMb ?? resolvedBoardObj?.flashSizeMb;
+  const effectivePsramMode = selectedVariant?.psramMode ?? resolvedBoardObj?.psramMode;
+  const effectivePsramSizeMb = selectedVariant?.psramSizeMb ?? resolvedBoardObj?.psramSizeMb ?? 0;
 
   const activePresetObj = PROJECT_PRESETS.find((p) => p.id === selectedPresetId) || PROJECT_PRESETS[0];
   const activePresetCompatible = selectedProfile
@@ -96,6 +108,7 @@ export function NewProjectModal({
   const handleSelectChip = (chip: ChipProfile) => {
     setTarget(chip.id);
     setBoardPreset(chip.defaultBoardPreset || chip.boards[0]?.name || '');
+    setMemoryVariantId('');
     const currentPreset = PROJECT_PRESETS.find((p) => p.id === selectedPresetId);
     if (currentPreset && !isPresetCompatible(currentPreset, chip)) {
       setSelectedPresetId('blink_led');
@@ -164,6 +177,8 @@ export function NewProjectModal({
         name: name.trim(),
         target,
         boardPreset: resolvedBoard,
+        flashSizeMb: effectiveFlashMb,
+        psramMode: effectivePsramMode,
         presetId: mode === 'preset' ? selectedPresetId : 'empty',
         ...(mode === 'import'
           ? { importConfig: { kind: importKind, content: importContent } }
@@ -404,25 +419,58 @@ export function NewProjectModal({
                   </label>
                   <select
                     value={resolvedBoard}
-                    onChange={(e) => setBoardPreset(e.target.value)}
+                    onChange={(e) => {
+                      setBoardPreset(e.target.value);
+                      setMemoryVariantId('');
+                    }}
                     className="nb-select w-full font-mono text-xs bg-white"
                   >
                     {(selectedProfile?.boards || []).map((b) => (
                       <option key={b.id} value={b.name}>
-                        {b.name} ({b.flashSizeMb}MB{b.psramSizeMb > 0 ? ` · ${b.psramSizeMb}MB PSRAM` : ''})
+                        {b.name}
+                        {b.memoryVariants?.length
+                          ? ` (${b.memoryVariants.length} memory variants)`
+                          : ` (${b.flashSizeMb}MB${b.psramSizeMb > 0 ? ` · ${b.psramSizeMb}MB PSRAM` : ''})`}
                       </option>
                     ))}
                   </select>
-                  {resolvedBoardObj && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] font-mono text-slate-600 tabular-nums">
-                      <span className="inline-flex items-center gap-1">
-                        <HardDrive className="w-3 h-3" />
-                        Flash {resolvedBoardObj.flashSizeMb} MB
-                      </span>
-                      <span>
-                        PSRAM: {resolvedBoardObj.psramMode === 'none' ? 'None' : `${resolvedBoardObj.psramSizeMb} MB (${resolvedBoardObj.psramMode.toUpperCase()})`}
-                      </span>
+                  {variants.length > 0 ? (
+                    <div className="pt-1.5 space-y-1">
+                      <label className="block text-[10.5px] font-extrabold uppercase text-slate-700">
+                        Memory Variant (Flash / PSRAM)
+                      </label>
+                      <select
+                        value={selectedVariant?.id || ''}
+                        onChange={(e) => setMemoryVariantId(e.target.value)}
+                        className="nb-select w-full font-mono text-xs bg-white"
+                      >
+                        {variants.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[10.5px] text-slate-600 leading-snug">
+                        {selectedVariant?.note
+                          ? selectedVariant.note
+                          : effectivePsramMode && effectivePsramMode !== 'none'
+                          ? `Enables ${effectivePsramSizeMb}MB ${effectivePsramMode.toUpperCase()} PSRAM — make sure your module physically includes it to prevent boot loops.`
+                          : 'No external PSRAM enabled.'}
+                      </p>
                     </div>
+                  ) : (
+                    resolvedBoardObj && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] font-mono text-slate-600 tabular-nums pt-0.5">
+                        <span className="inline-flex items-center gap-1">
+                          <HardDrive className="w-3 h-3" />
+                          Flash {resolvedBoardObj.flashSizeMb} MB
+                        </span>
+                        <span>
+                          PSRAM: {resolvedBoardObj.psramMode === 'none' ? 'None' : `${resolvedBoardObj.psramSizeMb} MB (${resolvedBoardObj.psramMode.toUpperCase()})`}
+                        </span>
+                        <span className="text-slate-500">· Fixed SKU</span>
+                      </div>
+                    )
                   )}
                 </div>
               </div>
@@ -464,7 +512,10 @@ export function NewProjectModal({
                       <div>
                         <span className="text-slate-600 block text-[10px] uppercase">Flash / PSRAM</span>
                         <strong>
-                          {resolvedBoardObj?.flashSizeMb}MB / {resolvedBoardObj?.psramMode === 'none' ? 'None' : resolvedBoardObj?.psramMode.toUpperCase()}
+                          {effectiveFlashMb}MB /{' '}
+                          {!effectivePsramMode || effectivePsramMode === 'none'
+                            ? 'None'
+                            : `${effectivePsramSizeMb > 0 ? `${effectivePsramSizeMb}MB ` : ''}${effectivePsramMode.toUpperCase()}`}
                         </strong>
                       </div>
                       <div>

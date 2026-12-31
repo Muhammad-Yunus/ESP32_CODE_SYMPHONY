@@ -273,6 +273,11 @@ function buildArtifactsWithMeta(
     }
   };
 
+  // Preserve any explicit user PSRAM speed choice before clearing derived choice prefixes
+  const explicitPsramSpeedKey = Array.from(sdkMap.keys()).find(
+    (k) => k.startsWith('CONFIG_SPIRAM_SPEED_') && sdkMap.get(k) === 'y'
+  );
+
   // Remove any stale XTAL / CPU / Flash / RTC / PSRAM choice keys before setting the active one
   clearPrefixed(
     [
@@ -288,11 +293,20 @@ function buildArtifactsWithMeta(
     new Set(['CONFIG_ESPTOOLPY_FLASHSIZE'])
   );
 
-  // Crystal frequency: only emit CONFIG_XTAL_FREQ_<MHz>=y when target has selectable XTAL choice
-  if (profile.xtalOptionsMhz.length > 1) {
-    setLocked(`CONFIG_XTAL_FREQ_${clockConfig.xtalMhz}`, 'y');
+  // Crystal frequency:
+  // - ESP32-C5 in ESP-IDF v5.5+/v6.x only defines CONFIG_XTAL_FREQ_AUTO=y (runtime detect for 40/48 MHz)
+  // - Other multi-XTAL targets (Classic ESP32) emit CONFIG_XTAL_FREQ_<MHz>=y + CONFIG_XTAL_FREQ=<MHz>
+  if (project.chipTarget === 'esp32c5') {
+    sdkMap.delete('CONFIG_XTAL_FREQ');
+    setLocked('CONFIG_XTAL_FREQ_AUTO', 'y');
+    addNote('# ESP32-C5 uses runtime XTAL auto-detection (CONFIG_XTAL_FREQ_AUTO=y covers both 40 MHz and 48 MHz crystals)');
+  } else {
+    sdkMap.delete('CONFIG_XTAL_FREQ_AUTO');
+    if (profile.xtalOptionsMhz.length > 1) {
+      setLocked(`CONFIG_XTAL_FREQ_${clockConfig.xtalMhz}`, 'y');
+    }
+    setLocked('CONFIG_XTAL_FREQ', String(clockConfig.xtalMhz));
   }
-  setLocked('CONFIG_XTAL_FREQ', String(clockConfig.xtalMhz));
 
   // CPU frequency — ESP32-P4 rev < v3.0 (v1.0/v1.3) only supports CPLL 90/180/360 MHz; 400 MHz triggers assert in esp_clk_init (clk.c:105)
   const p4RevLessV3 =
@@ -415,22 +429,39 @@ function buildArtifactsWithMeta(
     setLocked('CONFIG_FREERTOS_SUPPORT_STATIC_ALLOCATION', 'y');
   }
 
-  // PSRAM config
+  // PSRAM config — Classic ESP32 defaults to 40MHz (80MHz crashes some WROVER revisions/clones)
   const psramEnabled = profile.supportsPsram && project.psramMode !== 'none';
   if (psramEnabled) {
     setLocked('CONFIG_SPIRAM', 'y');
     if (project.psramMode === 'octal') {
       setLocked('CONFIG_SPIRAM_MODE_OCT', 'y');
-      setLocked('CONFIG_SPIRAM_SPEED_80M', 'y');
+      const speedKey =
+        explicitPsramSpeedKey && ['CONFIG_SPIRAM_SPEED_40M', 'CONFIG_SPIRAM_SPEED_80M', 'CONFIG_SPIRAM_SPEED_120M'].includes(explicitPsramSpeedKey)
+          ? explicitPsramSpeedKey
+          : 'CONFIG_SPIRAM_SPEED_80M';
+      setLocked(speedKey, 'y');
       sdkMap.delete('CONFIG_SPIRAM_SPEED');
     } else if (project.psramMode === 'hex') {
       setLocked('CONFIG_SPIRAM_MODE_HEX', 'y');
-      setLocked('CONFIG_SPIRAM_SPEED_200M', 'y');
-      setLocked('CONFIG_SPIRAM_SPEED', '200');
+      const speedKey =
+        explicitPsramSpeedKey && ['CONFIG_SPIRAM_SPEED_20M', 'CONFIG_SPIRAM_SPEED_40M', 'CONFIG_SPIRAM_SPEED_80M', 'CONFIG_SPIRAM_SPEED_100M', 'CONFIG_SPIRAM_SPEED_200M'].includes(explicitPsramSpeedKey)
+          ? explicitPsramSpeedKey
+          : 'CONFIG_SPIRAM_SPEED_200M';
+      const speedMhz = speedKey.match(/(\d+)M$/)?.[1] || '200';
+      setLocked(speedKey, 'y');
+      setLocked('CONFIG_SPIRAM_SPEED', speedMhz);
     } else {
       setLocked('CONFIG_SPIRAM_MODE_QUAD', 'y');
-      setLocked('CONFIG_SPIRAM_SPEED_80M', 'y');
+      const defaultQuadSpeed = project.chipTarget === 'esp32' ? 'CONFIG_SPIRAM_SPEED_40M' : 'CONFIG_SPIRAM_SPEED_80M';
+      const speedKey =
+        explicitPsramSpeedKey && ['CONFIG_SPIRAM_SPEED_40M', 'CONFIG_SPIRAM_SPEED_80M'].includes(explicitPsramSpeedKey)
+          ? explicitPsramSpeedKey
+          : defaultQuadSpeed;
+      setLocked(speedKey, 'y');
       sdkMap.delete('CONFIG_SPIRAM_SPEED');
+      if (project.chipTarget === 'esp32' && speedKey === 'CONFIG_SPIRAM_SPEED_40M') {
+        addNote('# Defaulted Classic ESP32 quad PSRAM to 40MHz for broad WROVER stability (override CONFIG_SPIRAM_SPEED_80M=y only on 80MHz-verified boards)');
+      }
     }
   } else {
     setLocked('CONFIG_SPIRAM', 'n');
@@ -1633,6 +1664,60 @@ export function auditProjectAlignment(
       code: 'p4-rev-clock-conflict',
       message:
         'CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y conflicts with 400MHz CPU clock (triggers rtc_clk_cpu_freq_mhz_to_config(400) assert at clk.c:105 on rev v1.0/v1.3). Use 360MHz.',
+    });
+  }
+
+  // Verify CPU freq, PSRAM mode, and unicore match target ChipProfile (prevents boot loops)
+  const auditProfile = getChipProfile(state.project.chipTarget);
+  const cpuMatch = sdkText.match(/^CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=(\d+)$/m);
+  if (cpuMatch && !auditProfile.cpuFreqOptions.includes(parseInt(cpuMatch[1], 10))) {
+    issues.push({
+      severity: 'error',
+      code: 'cpu-freq-invalid',
+      message: `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=${cpuMatch[1]} is unsupported on ${auditProfile.shortName} (valid: ${auditProfile.cpuFreqOptions.join('/')}).`,
+    });
+  }
+  const flashFreqMatch = sdkText.match(/^CONFIG_ESPTOOLPY_FLASHFREQ_(\d+)M=y$/m);
+  if (flashFreqMatch && !auditProfile.flashFreqOptionsMhz.includes(parseInt(flashFreqMatch[1], 10))) {
+    issues.push({
+      severity: 'error',
+      code: 'flash-freq-invalid',
+      message: `CONFIG_ESPTOOLPY_FLASHFREQ_${flashFreqMatch[1]}M is unsupported on ${auditProfile.shortName} (valid: ${auditProfile.flashFreqOptionsMhz.join('/')}).`,
+    });
+  }
+  if (!auditProfile.supportsPsram && /^CONFIG_SPIRAM=y$/m.test(sdkText)) {
+    issues.push({
+      severity: 'error',
+      code: 'psram-unsupported-enabled',
+      message: `CONFIG_SPIRAM=y emitted for ${auditProfile.shortName}, which has no external PSRAM support.`,
+    });
+  }
+  if (/^CONFIG_SPIRAM_MODE_OCT=y$/m.test(sdkText) && !auditProfile.psramModes.includes('octal')) {
+    issues.push({
+      severity: 'error',
+      code: 'psram-mode-invalid',
+      message: `CONFIG_SPIRAM_MODE_OCT=y is unsupported on ${auditProfile.shortName}.`,
+    });
+  }
+  if (/^CONFIG_SPIRAM_MODE_HEX=y$/m.test(sdkText) && !auditProfile.psramModes.includes('hex')) {
+    issues.push({
+      severity: 'error',
+      code: 'psram-mode-invalid',
+      message: `CONFIG_SPIRAM_MODE_HEX=y is unsupported on ${auditProfile.shortName}.`,
+    });
+  }
+  if (auditProfile.cores === 1 && !/^CONFIG_FREERTOS_UNICORE=y$/m.test(sdkText)) {
+    issues.push({
+      severity: 'error',
+      code: 'unicore-mismatch',
+      message: `${auditProfile.shortName} is single-core and requires CONFIG_FREERTOS_UNICORE=y.`,
+    });
+  }
+  if (auditProfile.cores > 1 && /^CONFIG_FREERTOS_UNICORE=y$/m.test(sdkText)) {
+    issues.push({
+      severity: 'warning',
+      code: 'unicore-mismatch',
+      message: `CONFIG_FREERTOS_UNICORE=y is set on dual-core ${auditProfile.shortName}; second core will be idle.`,
     });
   }
 

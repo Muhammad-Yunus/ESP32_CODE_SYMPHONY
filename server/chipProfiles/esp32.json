@@ -98,6 +98,45 @@
       "psramMode": "none",
       "psramSizeMb": 0,
       "description": "Classic dual-core 30/38-pin dev board with CP2102 UART bridge",
+      "memoryVariants": [
+        {
+          "id": "wroom_4m",
+          "label": "WROOM-32 · 4MB Flash · No PSRAM (Default)",
+          "flashSizeMb": 4,
+          "psramMode": "none",
+          "psramSizeMb": 0,
+          "isDefault": true,
+          "note": "Standard DevKitV1 / DOIT / NodeMCU-32S configuration"
+        },
+        {
+          "id": "wroom_8m",
+          "label": "WROOM-32 · 8MB Flash · No PSRAM",
+          "flashSizeMb": 8,
+          "psramMode": "none",
+          "psramSizeMb": 0
+        },
+        {
+          "id": "wroom_16m",
+          "label": "WROOM-32 · 16MB Flash · No PSRAM",
+          "flashSizeMb": 16,
+          "psramMode": "none",
+          "psramSizeMb": 0
+        },
+        {
+          "id": "wrover_4m_4r",
+          "label": "WROVER · 4MB Flash · 4MB Quad PSRAM",
+          "flashSizeMb": 4,
+          "psramMode": "quad",
+          "psramSizeMb": 4
+        },
+        {
+          "id": "wrover_8m_8r",
+          "label": "WROVER · 8MB Flash · 8MB Quad PSRAM",
+          "flashSizeMb": 8,
+          "psramMode": "quad",
+          "psramSizeMb": 8
+        }
+      ],
       "defaultPins": [
         {
           "gpioNum": 1,

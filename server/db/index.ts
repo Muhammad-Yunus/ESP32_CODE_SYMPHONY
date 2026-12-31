@@ -250,14 +250,14 @@ export function initDatabase() {
     });
   }
 
-  // Idempotent migration: raise BlinkTask/HelloTask stacks below 4096 B (ESP_LOGI/printf can overflow 2048 B on RISC-V/IDF v6.x)
+  // Idempotent migration: raise template task stacks below 4096 B (ESP_LOGI/printf can overflow 2048–3072 B on RISC-V/IDF v6.x)
   const taskStackMigrated = sqlite
     .prepare(
-      "UPDATE rtos_tasks SET stack_size = 4096 WHERE entry_fn IN ('blink_task_entry', 'hello_task_entry') AND stack_size < 4096"
+      "UPDATE rtos_tasks SET stack_size = 4096 WHERE entry_fn IN ('blink_task_entry', 'hello_task_entry', 'idle_daemon_entry', 'display_task_entry') AND stack_size < 4096"
     )
     .run();
   if (taskStackMigrated.changes > 0) {
-    logger.info('db', 'Migrated BlinkTask/HelloTask stack_size to 4096 bytes', {
+    logger.info('db', 'Migrated template task stack_size to 4096 bytes', {
       updated: taskStackMigrated.changes,
     });
   }
@@ -359,10 +359,24 @@ export function seedDefaultProject(
   name: string,
   boardPresetId?: string,
   customWorkspacePath?: string,
-  presetId: string = 'empty'
+  presetId: string = 'empty',
+  memoryOverride?: {
+    flashSizeMb?: number;
+    psramMode?: 'none' | 'quad' | 'octal' | 'hex';
+  }
 ) {
   const profile = getChipProfile(chipTarget);
   const board = profile.boards.find((b) => b.id === boardPresetId) || profile.boards[0];
+  const effectiveFlashSizeMb =
+    memoryOverride?.flashSizeMb !== undefined && profile.flashSizeOptionsMb.includes(memoryOverride.flashSizeMb)
+      ? memoryOverride.flashSizeMb
+      : board.flashSizeMb;
+  const effectivePsramMode =
+    memoryOverride?.psramMode !== undefined &&
+    profile.psramModes.includes(memoryOverride.psramMode) &&
+    (profile.supportsPsram || memoryOverride.psramMode === 'none')
+      ? memoryOverride.psramMode
+      : board.psramMode;
   const projectId = uid();
   const safeName = name.replace(/[^a-zA-Z0-9_-]/g, '_') || `${chipTarget}_project`;
   let workspacePath = customWorkspacePath || path.join(DEFAULT_WORKSPACE_ROOT, safeName);
@@ -411,14 +425,14 @@ export function seedDefaultProject(
       boardPreset: board.id,
       workspacePath,
       idfPath,
-      flashSizeMb: board.flashSizeMb,
-      psramMode: board.psramMode,
+      flashSizeMb: effectiveFlashSizeMb,
+      psramMode: effectivePsramMode,
       updatedAt: now,
     }).run();
 
     // Core Essentials (always initialized for every project — plain or preset):
-    // 1. Standard flash partition table sized for board Flash
-    for (const part of buildDefaultPartitions(projectId, board.flashSizeMb)) {
+    // 1. Standard flash partition table sized for selected Flash variant
+    for (const part of buildDefaultPartitions(projectId, effectiveFlashSizeMb)) {
       db.insert(schema.partitions).values(part).run();
     }
 
@@ -430,9 +444,9 @@ export function seedDefaultProject(
       cpuFreqMhz: defaultCpuFreqMhz,
       apbFreqMhz: profile.apbFreqMhz,
       rtcFastSrc: defaultRcFast,
-      rtcSlowSrc: 'XTAL_32K',
+      rtcSlowSrc: defaultRcSlow,
       flashFreqMhz: 80,
-      flashMode: chipTarget === 'esp32p4' ? 'qio' : 'dio',
+      flashMode: 'dio',
     }).run();
 
   const kconfigMap = new Map<string, { value: string; category: string }>();
@@ -587,7 +601,7 @@ export function seedDefaultProject(
     }
     db.insert(schema.rtosTasks).values([
       { id: uid(), projectId, name: 'NetTask', coreAffinity: isDual ? 1 : 0, stackSize: 8192, priority: 5, entryFn: 'net_task_entry', isStaticAlloc: false, enabled: true },
-      { id: uid(), projectId, name: 'IdleDaemon', coreAffinity: isDual ? -1 : 0, stackSize: 2048, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
+      { id: uid(), projectId, name: 'IdleDaemon', coreAffinity: isDual ? -1 : 0, stackSize: 4096, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
     ]).run();
     db.insert(schema.rtosSyncObjects).values([
       { id: uid(), projectId, name: 'xNetReadyEvents', type: 'event_group', length: 1, itemSize: 4 },
@@ -607,7 +621,7 @@ export function seedDefaultProject(
   } else if (effectivePreset === 'thread_zigbee') {
     db.insert(schema.rtosTasks).values([
       { id: uid(), projectId, name: 'ThreadTask', coreAffinity: 0, stackSize: 8192, priority: 5, entryFn: 'thread_task_entry', isStaticAlloc: false, enabled: true },
-      { id: uid(), projectId, name: 'IdleDaemon', coreAffinity: 0, stackSize: 2048, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
+      { id: uid(), projectId, name: 'IdleDaemon', coreAffinity: 0, stackSize: 4096, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
     ]).run();
     db.insert(schema.rtosSyncObjects).values([
       { id: uid(), projectId, name: 'xNetReadyEvents', type: 'event_group', length: 1, itemSize: 4 },
@@ -654,8 +668,8 @@ export function seedDefaultProject(
     db.insert(schema.rtosTasks).values([
       { id: uid(), projectId, name: 'SensorTask', coreAffinity: 0, stackSize: 4096, priority: 3, entryFn: 'sensor_task_entry', isStaticAlloc: false, enabled: true },
       { id: uid(), projectId, name: 'NetTask', coreAffinity: isDual ? 1 : 0, stackSize: 8192, priority: 5, entryFn: 'net_task_entry', isStaticAlloc: false, enabled: true },
-      { id: uid(), projectId, name: 'DisplayTask', coreAffinity: 0, stackSize: 3072, priority: 2, entryFn: 'display_task_entry', isStaticAlloc: false, enabled: true },
-      { id: uid(), projectId, name: 'IdleDaemon', coreAffinity: isDual ? -1 : 0, stackSize: 2048, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
+      { id: uid(), projectId, name: 'DisplayTask', coreAffinity: 0, stackSize: 4096, priority: 2, entryFn: 'display_task_entry', isStaticAlloc: false, enabled: true },
+      { id: uid(), projectId, name: 'IdleDaemon', coreAffinity: isDual ? -1 : 0, stackSize: 4096, priority: 1, entryFn: 'idle_daemon_entry', isStaticAlloc: true, enabled: true },
     ]).run();
     db.insert(schema.rtosSyncObjects).values([
       { id: uid(), projectId, name: 'xSensorQueue', type: 'queue', length: 16, itemSize: 12 },
@@ -800,7 +814,7 @@ export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, 
         rtcFastSrc: nextRtcFast,
         rtcSlowSrc: nextRtcSlow,
         flashFreqMhz: nextFlashFreq,
-        flashMode: newTarget === 'esp32p4' ? 'qio' : 'dio',
+        flashMode: 'dio',
       })
       .where(eq(schema.clockConfigs.projectId, projectId))
       .run();

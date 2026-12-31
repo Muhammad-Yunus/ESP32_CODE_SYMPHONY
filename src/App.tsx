@@ -263,6 +263,8 @@ export default function App() {
       name: payload.name,
       chipTarget: payload.target,
       boardPreset: payload.boardPreset,
+      flashSizeMb: payload.flashSizeMb,
+      psramMode: payload.psramMode,
       presetId: payload.mode === 'preset' ? payload.presetId : 'empty',
     });
     let finalState = created;
