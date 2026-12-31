@@ -22,6 +22,10 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
   <img src="https://img.shields.io/badge/Platform-Linux_%7C_Windows-38BDF8?style=flat-square" alt="Linux & Windows" />
 </p>
 
+<p>
+  <img src="public/social-banner-esp32-symphony.jpg" alt="ESP32 Code Symphony — Visual Pinout, Clock & ESP-IDF Codegen" width="100%" />
+</p>
+
 [Screenshots](#-screenshots) • [Supported Targets](#-supported-targets) • [Project Structure](#-project-structure) • [Architecture](#-system-architecture) • [Tech Stack](#-tech-stack) • [How to Build](#-how-to-build) • [How to Deploy](#-how-to-deploy)
 
 </div>
@@ -31,6 +35,8 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 ## ✨ Key Highlights
 
 - **4-Step CubeMX-Style Workflow:** `Board Selector` → `Pinout & Configuration` → `Clock Configuration` → `Project Manager`.
+- **3-Step New Project Wizard:** Start with **Empty Project**, **From Preset** (`Blink LED`, `Hello World`, `IoT Sensor Node`, `Wi-Fi + BLE`, `Thread / Zigbee`, `Ethernet Gateway`, `Board Demo`), or **Import Config**, with a per-board **Memory Variant (Flash / PSRAM)** picker for multi-SKU boards.
+- **Boot-Loop Guardrails & Safe Defaults:** Multi-SKU boards default to safe non-PSRAM configurations (`N8`/`N4`/`4MB`), partition tables auto-fit selected Flash sizes, and silicon-specific checks prevent invalid clock/PSRAM/Flash combinations (including `ESP32-P4` rev `< v3.0` 360 MHz vs `v3.1+` 400 MHz).
 - **Real DevBoard Pinout Overlay:** Interactive pan/zoom PCB canvas with 45° Manhattan-style non-overlapping traces, strapping/boot safety indicators, and pin conflict guardrails.
 - **Hardware-Accurate Clock Tree:** Silicon-specific clock domains (`CPLL` / `SPLL` / `BBPLL` / `MPLL` / `APLL`, `XTAL`, `APB`, `MSPI`, `RTC`/`LP`) with dynamic divider math and zero collinear trace overlaps.
 - **Full Peripheral & Middleware Exposure:** Collapsible `menuconfig`-grade categories covering System Core, Analog, Timers, Connectivity, Multimedia, Wireless, FreeRTOS, LWIP, mbedTLS, Power & Sleep, and ESP Component Registry.
@@ -111,14 +117,16 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 
 ## 🎯 Supported Targets
 
-| Target Family | Core Architecture | Max CPU | Default Boards | Highlights |
-| :--- | :--- | :---: | :--- | :--- |
-| **ESP32** | Dual-Core Xtensa LX6 | 240 MHz | `ESP32-DevKitV1` | Wi-Fi 4, Classic BT/BLE, APLL, EMAC, DAC |
-| **ESP32-S3** | Dual-Core Xtensa LX7 | 240 MHz | `ESP32-S3-DevKitC-1`, `XIAO ESP32-S3` | Wi-Fi 4, BLE 5.0, USB-OTG, LCD/CAM, Octal PSRAM |
-| **ESP32-C3** | Single-Core RV32IMC | 160 MHz | `ESP32-C3-DevKitM-1` | Wi-Fi 4, BLE 5.0, USB-Serial-JTAG |
-| **ESP32-C6** | Single-Core RV32IMAC + LP Core | 160 MHz | `ESP32-C6-DevKitC-1` | Wi-Fi 6, BLE 5.3, IEEE 802.15.4 (Thread/Zigbee) |
-| **ESP32-C5** | Single-Core RV32IMAC + LP Core | 240 MHz | `ESP32-C5-DevKitC-1` | Dual-Band 2.4/5 GHz Wi-Fi 6, 48 MHz XTAL, 802.15.4 |
-| **ESP32-P4** | Dual-Core RV32IMACF HP + LP Core | 400 MHz | `ESP32-P4-Function-EV-Board` | CPLL/SPLL/MPLL/APLL, MIPI CSI/DSI, H.264, USB 2.0 HS, HEX PSRAM, ESP-Hosted |
+| Target Family | Core Architecture | Max CPU | Default Boards | Default Memory & Variants | Highlights |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| **ESP32** | Dual-Core Xtensa LX6 | 240 MHz | `ESP32-DevKitV1` | Default `4MB` / No PSRAM (`WROOM-32` `4/8/16MB`, `WROVER` `4M+4R`, `8M+8R` Quad) | Wi-Fi 4, Classic BT/BLE, APLL, EMAC, DAC |
+| **ESP32-S3** | Dual-Core Xtensa LX7 | 240 MHz | `ESP32-S3-DevKitC-1`, `XIAO ESP32-S3` | DevKitC-1 default `N8` (`8MB` / No PSRAM; opts: `N16`, `N8R2` Quad, `N8R8`/`N16R8`/`N32R8V` Octal) · XIAO fixed `8MB` / `8MB` Octal | Wi-Fi 4, BLE 5.0, USB-OTG, LCD/CAM, Quad/Octal PSRAM |
+| **ESP32-C3** | Single-Core RV32IMC | 160 MHz | `ESP32-C3-DevKitM-1` | Default `4MB` (`2/4/8MB`, no PSRAM support) | Wi-Fi 4, BLE 5.0, USB-Serial-JTAG |
+| **ESP32-C6** | Single-Core RV32IMAC + LP Core | 160 MHz | `ESP32-C6-DevKitC-1` | Default `N4` (`4MB`; opts: `N8`, no PSRAM support) | Wi-Fi 6, BLE 5.3, IEEE 802.15.4 (Thread/Zigbee) |
+| **ESP32-C5** | Single-Core RV32IMAC + LP Core | 240 MHz | `ESP32-C5-DevKitC-1` | Default `N4` (`4MB` / No PSRAM; opts: `N8R4`, `N8R8` Quad) | Dual-Band 2.4/5 GHz Wi-Fi 6, Auto XTAL (`40/48 MHz`), 802.15.4 |
+| **ESP32-P4** | Dual-Core RV32IMACF HP + LP Core | 360 / 400 MHz | `ESP32-P4-Function-EV-Board`, `Waveshare ESP32-P4-NANO` | Fixed `16MB` Flash / `32MB` HEX PSRAM (SiP) | Default `360 MHz` (safe for rev `< v3.0`; `400 MHz` for rev `v3.1+`), MIPI CSI/DSI, H.264, USB 2.0 HS, ESP-Hosted |
+
+> **Boot-Safety Tip:** For multi-SKU modules (such as `ESP32-S3-DevKitC-1` clones like `YD-ESP32-S3` `M0N8R2`), pick the matching **Memory Variant** in Step 2 of **Create New Project** (`N8R2` for 8 MB Flash + 2 MB Quad PSRAM). Using the default `N8` / `N4` non-PSRAM profile boots safely even if the physical module has no PSRAM.
 
 ---
 
@@ -138,6 +146,7 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 │   ├── project-workspace.png
 │   └── system-view-c6.png
 ├── public/
+│   ├── social-banner-esp32-symphony.jpg  # Social media / README hero banner
 │   └── assets/
 │       └── boards/                 # Development board PCB images (JPEG)
 ├── scripts/                        # Interactive cross-platform setup scripts
@@ -166,6 +175,7 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 │       ├── resourceEstimator.ts    # Static DRAM / PSRAM / DMA & conflict estimator
 │       └── zipBuilder.ts           # Zero-dependency ZIP bundle builder
 ├── shared/
+│   ├── projectPresets.ts           # Starter project templates & target compatibility rules
 │   └── types.ts                    # Shared TypeScript interfaces & chip target union
 ├── src/
 │   ├── components/                 # TopBar, ModuleTabs, Modals, BottomTerminal, Kconfig UI
@@ -183,7 +193,8 @@ Configure GPIOs on real development boards, design zero-overlap silicon clock tr
 │   │   ├── PinoutConfigPage.tsx
 │   │   ├── PinoutPage.tsx
 │   │   ├── PowerSleepPage.tsx
-│   │   └── ProjectManagerPage.tsx
+│   │   ├── ProjectManagerPage.tsx
+│   │   └── ProjectsHomePage.tsx
 │   ├── App.tsx                     # Root application shell & state orchestration
 │   ├── index.css                   # Tailwind CSS v4 entry & design system tokens
 │   └── main.tsx                    # React DOM entry point
@@ -396,11 +407,16 @@ idf.py build flash monitor
 
 ## 🧹 Git Hygiene Note
 
-Temporary chat attachments in `public/assets/aistudio/` are excluded via `.gitignore`. If that folder was previously committed to your remote Git repository, run:
+The following runtime/local paths are excluded via `.gitignore`:
+- `public/assets/aistudio/` — temporary uploaded chat attachments.
+- `server/db/*.sqlite`, `*.sqlite-shm`, `*.sqlite-wal`, `*.sqlite-journal` — local SQLite runtime database and WAL sidecar files. On a fresh clone, the server automatically creates and initializes `server/db/app.sqlite` on first startup (board profiles live in `server/chipProfiles/*.json`, so no pre-seeded DB file is required).
+
+If any of these were previously committed to your remote Git repository, untrack them without deleting local files:
 
 ```bash
 git rm -r --cached public/assets/aistudio
-git commit -m "chore: stop tracking public/assets/aistudio"
+git rm --cached server/db/app.sqlite server/db/app.sqlite-shm server/db/app.sqlite-wal
+git commit -m "chore: stop tracking local attachments and runtime sqlite database"
 git push
 ```
 
