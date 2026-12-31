@@ -452,6 +452,11 @@ export function seedDefaultProject(
   const kconfigMap = new Map<string, { value: string; category: string }>();
   for (const kc of baseKconfigs) kconfigMap.set(kc.key, { value: kc.value, category: kc.category });
   const setKc = (key: string, value: string, category: string) => kconfigMap.set(key, { value, category });
+  if (board.defaultKconfigOverrides) {
+    for (const [key, value] of Object.entries(board.defaultKconfigOverrides)) {
+      setKc(key, value, 'system');
+    }
+  }
 
   const insertPins = (pins: Array<(typeof board.defaultPins)[number] & { userLabel?: string }>) => {
     for (const p of pins) {
@@ -915,6 +920,15 @@ export function applyChipTargetSwitch(projectId: string, newTarget: ChipTarget, 
   };
 
   upsertKc('CONFIG_FREERTOS_UNICORE', profile.cores === 1 ? 'y' : 'n', 'system');
+  if (newTarget === 'esp32p4') {
+    if (board.defaultKconfigOverrides) {
+      for (const [key, value] of Object.entries(board.defaultKconfigOverrides)) {
+        upsertKc(key, value, 'system');
+      }
+    }
+  } else {
+    deleteKc('CONFIG_ESP32P4_SELECTS_REV_LESS_V3');
+  }
   if (!profile.wireless.ieee802154) {
     deleteKc('CONFIG_IEEE802154_ENABLED');
     deleteKc('CONFIG_OPENTHREAD_ENABLED');

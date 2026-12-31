@@ -1780,6 +1780,18 @@ export function auditProjectAlignment(
         message: `${driftedFiles.length} workspace file(s) differ from current DB config: ${driftedFiles.join(', ')}`,
       });
     }
+    const sdkconfigPath = path.join(resolvedRoot, 'sdkconfig');
+    if (fs.existsSync(sdkconfigPath) && sdkText) {
+      const diskSdk = fs.readFileSync(sdkconfigPath, 'utf-8');
+      const sdkConflicts = findCriticalSdkconfigConflicts(diskSdk, sdkText);
+      if (sdkConflicts.length > 0) {
+        issues.push({
+          severity: 'error',
+          code: 'stale-sdkconfig-conflict',
+          message: `Existing sdkconfig conflicts with sdkconfig.defaults (${sdkConflicts.join('; ')}). Regenerate to auto-clear stale sdkconfig, then rebuild.`,
+        });
+      }
+    }
   }
 
   const ok = !issues.some((i) => i.severity === 'error');
@@ -2005,9 +2017,31 @@ export function writeArtifactsToWorkspace(
   };
   writeFileAtomic(path.join(resolvedRoot, MANIFEST_FILENAME), JSON.stringify(nextManifest, null, 2) + '\n');
 
-  // Detect stale ESP-IDF sdkconfig when sdkconfig.defaults updated
+  // Detect (and safely back up + clear) stale ESP-IDF sdkconfig when critical hardware keys conflict
   const sdkconfigPath = path.join(resolvedRoot, 'sdkconfig');
+  const nextSdkContent = artifacts.find((a) => a.path === 'sdkconfig.defaults')?.content || '';
+  let sdkconfigConflicts: string[] = [];
+  let clearedStaleSdkconfig = false;
+  if (fs.existsSync(sdkconfigPath) && nextSdkContent) {
+    try {
+      const diskSdk = fs.readFileSync(sdkconfigPath, 'utf-8');
+      sdkconfigConflicts = findCriticalSdkconfigConflicts(diskSdk, nextSdkContent);
+      if (sdkconfigConflicts.length > 0) {
+        backupExistingFile('sdkconfig', sdkconfigPath);
+        fs.unlinkSync(sdkconfigPath);
+        removedFiles.push('sdkconfig');
+        clearedStaleSdkconfig = true;
+        warnings.push(
+          `Backed up and removed stale sdkconfig because it conflicted with sdkconfig.defaults (${sdkconfigConflicts.join('; ')}). Run "idf.py build" so ESP-IDF regenerates a clean sdkconfig from sdkconfig.defaults.`
+        );
+      }
+    } catch (err) {
+      warnings.push(`Could not inspect existing sdkconfig: ${(err as Error).message}`);
+    }
+  }
+
   const staleSdkconfig =
+    !clearedStaleSdkconfig &&
     fs.existsSync(sdkconfigPath) &&
     Boolean(nextSdkHash) &&
     prevSdkHash !== nextSdkHash;
@@ -2060,4 +2094,81 @@ export function writeArtifactsToWorkspace(
     ...(backupUsed ? { backupDir: `${BACKUP_DIRNAME}/${backupStamp}` } : {}),
     warnings,
   };
+}
+
+function parseKconfigValues(text: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const unset = line.match(/^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/);
+    if (unset) {
+      map.set(unset[1], 'n');
+      continue;
+    }
+    const kv = line.match(/^(CONFIG_[A-Z0-9_]+)=(.*)$/);
+    if (kv) {
+      map.set(kv[1], kv[2].trim().replace(/^"(.*)"$/, '$1'));
+    }
+  }
+  return map;
+}
+
+function detectPsramMode(map: Map<string, string>): string {
+  if (map.get('CONFIG_SPIRAM') !== 'y') return 'none';
+  if (map.get('CONFIG_SPIRAM_MODE_HEX') === 'y') return 'hex';
+  if (map.get('CONFIG_SPIRAM_MODE_OCT') === 'y') return 'octal';
+  if (map.get('CONFIG_SPIRAM_MODE_QUAD') === 'y') return 'quad';
+  return 'enabled';
+}
+
+export function findCriticalSdkconfigConflicts(diskSdk: string, defaultsSdk: string): string[] {
+  const disk = parseKconfigValues(diskSdk);
+  const def = parseKconfigValues(defaultsSdk);
+  const conflicts: string[] = [];
+
+  const diskTarget = disk.get('CONFIG_IDF_TARGET');
+  const defTarget = def.get('CONFIG_IDF_TARGET');
+  if (diskTarget && defTarget && diskTarget !== defTarget) {
+    conflicts.push(`CONFIG_IDF_TARGET: disk="${diskTarget}" vs defaults="${defTarget}"`);
+  }
+
+  // ESP32-P4 silicon revision & CPU clock (prevents rtc_clk_cpu_freq_mhz_to_config assert at clk.c:105)
+  const diskRevLessV3 = disk.get('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y' ? 'y' : 'n';
+  const defRevLessV3 = def.get('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y' ? 'y' : 'n';
+  if (defTarget === 'esp32p4' && diskRevLessV3 !== defRevLessV3) {
+    conflicts.push(
+      `CONFIG_ESP32P4_SELECTS_REV_LESS_V3: disk=${diskRevLessV3} vs defaults=${defRevLessV3}`
+    );
+  }
+
+  const diskCpu = disk.get('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ');
+  const defCpu = def.get('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ');
+  if (diskCpu && defCpu && diskCpu !== defCpu) {
+    conflicts.push(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ: disk=${diskCpu} vs defaults=${defCpu}`);
+  }
+  if (defRevLessV3 === 'y' && diskCpu === '400') {
+    conflicts.push(`ESP32-P4 pre-v3.0 cannot run at 400MHz (clk.c:105 assert crash)`);
+  }
+
+  // Flash size & PSRAM configuration (prevents bootloop when PSRAM/Flash differs)
+  const diskFlash = disk.get('CONFIG_ESPTOOLPY_FLASHSIZE');
+  const defFlash = def.get('CONFIG_ESPTOOLPY_FLASHSIZE');
+  if (diskFlash && defFlash && diskFlash !== defFlash) {
+    conflicts.push(`CONFIG_ESPTOOLPY_FLASHSIZE: disk=${diskFlash} vs defaults=${defFlash}`);
+  }
+
+  const diskPsram = detectPsramMode(disk);
+  const defPsram = detectPsramMode(def);
+  if (diskPsram !== defPsram) {
+    conflicts.push(`PSRAM mode: disk=${diskPsram} vs defaults=${defPsram}`);
+  }
+
+  const diskUni = disk.get('CONFIG_FREERTOS_UNICORE') === 'y' ? 'y' : 'n';
+  const defUni = def.get('CONFIG_FREERTOS_UNICORE') === 'y' ? 'y' : 'n';
+  if (disk.has('CONFIG_FREERTOS_UNICORE') && def.has('CONFIG_FREERTOS_UNICORE') && diskUni !== defUni) {
+    conflicts.push(`CONFIG_FREERTOS_UNICORE: disk=${diskUni} vs defaults=${defUni}`);
+  }
+
+  return conflicts;
 }

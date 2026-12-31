@@ -374,6 +374,48 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       }
       db.update(schema.projects).set(updates).where(eq(schema.projects.id, id)).run();
 
+      // Apply per-board default Kconfig overrides (e.g., ESP32-P4 silicon revision) when switching board presets
+      if (parsed.data.boardPreset && parsed.data.boardPreset !== existing.boardPreset) {
+        const nextBoard = profile.boards.find(
+          (b) => b.id === parsed.data.boardPreset || b.name === parsed.data.boardPreset
+        );
+        if (nextBoard?.defaultKconfigOverrides) {
+          for (const [key, value] of Object.entries(nextBoard.defaultKconfigOverrides)) {
+            const existingKc = db
+              .select()
+              .from(schema.kconfigOverrides)
+              .where(and(eq(schema.kconfigOverrides.projectId, id), eq(schema.kconfigOverrides.key, key)))
+              .get();
+            if (existingKc) {
+              db.update(schema.kconfigOverrides)
+                .set({ value, category: 'system' })
+                .where(eq(schema.kconfigOverrides.id, existingKc.id))
+                .run();
+            } else {
+              db.insert(schema.kconfigOverrides)
+                .values({ id: uid(), projectId: id, key, value, category: 'system' })
+                .run();
+            }
+          }
+          if (
+            existing.chipTarget === 'esp32p4' &&
+            nextBoard.defaultKconfigOverrides.CONFIG_ESP32P4_SELECTS_REV_LESS_V3 === 'y'
+          ) {
+            const currentClock = db
+              .select()
+              .from(schema.clockConfigs)
+              .where(eq(schema.clockConfigs.projectId, id))
+              .get();
+            if (currentClock && currentClock.cpuFreqMhz >= 400) {
+              db.update(schema.clockConfigs)
+                .set({ cpuFreqMhz: 360 })
+                .where(eq(schema.clockConfigs.projectId, id))
+                .run();
+            }
+          }
+        }
+      }
+
       // Re-fit partition table if user reduced Flash size below current layout end
       if (parsed.data.flashSizeMb && parsed.data.flashSizeMb < existing.flashSizeMb) {
         const currentParts = db

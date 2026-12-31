@@ -55,6 +55,7 @@ export interface BoardPreset {
   psramMode: 'none' | 'quad' | 'octal' | 'hex';
   psramSizeMb: number;
   memoryVariants?: BoardMemoryVariant[];
+  defaultKconfigOverrides?: Record<string, string>;
   description: string;
   defaultPins: Array<{
     gpioNum: number;

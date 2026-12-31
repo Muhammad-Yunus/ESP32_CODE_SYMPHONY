@@ -460,15 +460,27 @@ export function NewProjectModal({
                     </div>
                   ) : (
                     resolvedBoardObj && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] font-mono text-slate-600 tabular-nums pt-0.5">
-                        <span className="inline-flex items-center gap-1">
-                          <HardDrive className="w-3 h-3" />
-                          Flash {resolvedBoardObj.flashSizeMb} MB
-                        </span>
-                        <span>
-                          PSRAM: {resolvedBoardObj.psramMode === 'none' ? 'None' : `${resolvedBoardObj.psramSizeMb} MB (${resolvedBoardObj.psramMode.toUpperCase()})`}
-                        </span>
-                        <span className="text-slate-500">· Fixed SKU</span>
+                      <div className="space-y-1 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] font-mono text-slate-600 tabular-nums">
+                          <span className="inline-flex items-center gap-1">
+                            <HardDrive className="w-3 h-3" />
+                            Flash {resolvedBoardObj.flashSizeMb} MB
+                          </span>
+                          <span>
+                            PSRAM: {resolvedBoardObj.psramMode === 'none' ? 'None' : `${resolvedBoardObj.psramSizeMb} MB (${resolvedBoardObj.psramMode.toUpperCase()})`}
+                          </span>
+                          <span className="text-slate-500">· Fixed SKU</span>
+                        </div>
+                        {selectedProfile?.id === 'esp32p4' && (
+                          <div className="text-[10.5px] font-mono text-slate-700">
+                            Default Silicon Rev:{' '}
+                            <strong>
+                              {resolvedBoardObj.defaultKconfigOverrides?.CONFIG_ESP32P4_SELECTS_REV_LESS_V3 === 'y'
+                                ? 'v1.0 / v1.3 (< v3.0 · max 360 MHz)'
+                                : 'v3.1+ (Latest Gen · default 360 MHz, up to 400 MHz)'}
+                            </strong>
+                          </div>
+                        )}
                       </div>
                     )
                   )}
