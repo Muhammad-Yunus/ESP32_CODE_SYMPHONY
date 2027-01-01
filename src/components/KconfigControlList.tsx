@@ -109,6 +109,13 @@ export function KconfigControlList({
       case 'CONFIG_ESP_TASK_WDT_EN':
       case 'CONFIG_ESP_INT_WDT':
       case 'CONFIG_MQTT_PROTOCOL_311':
+      case 'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE':
+      case 'CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT':
+      case 'CONFIG_LOG_TIMESTAMP_SOURCE_RTOS':
+      case 'CONFIG_ESP_WIFI_SOFTAP_SUPPORT':
+      case 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE':
+      case 'CONFIG_BT_NIMBLE_ROLE_CENTRAL':
+      case 'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL':
         return 'y';
       default:
         return 'n';
@@ -169,14 +176,23 @@ export function KconfigControlList({
   };
 
   const handleChange = async (item: MenuconfigItem, nextVal: string) => {
-    if (item.key === 'CONFIG_BT_NIMBLE_ENABLED' && nextVal === 'y') {
-      await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
-      await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', 'y', 'wireless');
+    if (item.key === 'CONFIG_BT_ENABLED' && nextVal === 'y') {
+      const hasBluedroid = overrideMap.get('CONFIG_BT_BLUEDROID_ENABLED') === 'y';
+      await onSetKconfig('CONFIG_BT_ENABLED', 'y', 'wireless');
+      if (!hasBluedroid) {
+        await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', 'y', 'wireless');
+        await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
+      }
       return;
     }
-    if (item.key === 'CONFIG_BT_BLUEDROID_ENABLED' && nextVal === 'y') {
-      await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', 'n', 'wireless');
-      await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', 'y', 'wireless');
+    if (item.key === 'CONFIG_BT_NIMBLE_ENABLED') {
+      await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', nextVal === 'y' ? 'n' : 'y', 'wireless');
+      await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', nextVal, 'wireless');
+      return;
+    }
+    if (item.key === 'CONFIG_BT_BLUEDROID_ENABLED') {
+      await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', nextVal === 'y' ? 'n' : 'y', 'wireless');
+      await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', nextVal, 'wireless');
       return;
     }
     if (item.key === 'CONFIG_COMPILER_OPTIMIZATION_PERF' && nextVal === 'y') {
@@ -189,14 +205,9 @@ export function KconfigControlList({
       await onSetKconfig('CONFIG_COMPILER_OPTIMIZATION_SIZE', 'y', 'system');
       return;
     }
-    if (item.key === 'CONFIG_PM_ENABLE' && nextVal === 'y') {
-      await onSetKconfig('CONFIG_PM_ENABLE', 'y', 'power');
-      await onSetKconfig('CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'y', 'power');
-      return;
-    }
     if (item.key === 'CONFIG_ESP_HOSTED_ENABLED') {
       await onSetKconfig('CONFIG_ESP_HOSTED_ENABLED', nextVal, 'wireless');
-      await onSetKconfig('CONFIG_ESP_HOSTED_SDIO_SUPPORT', nextVal, 'wireless');
+      await onSetKconfig('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', nextVal, 'wireless');
       return;
     }
     await onSetKconfig(item.key, nextVal, item.dbCategory);

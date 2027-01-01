@@ -224,7 +224,12 @@ export function ClockTreePage({ state, chip, onUpdateClock }: ClockTreePageProps
     });
   };
 
-  const model = buildChipClockModel(chip, cfg, state.project.psramMode);
+  const p4RevLessV3 =
+    chip.id === 'esp32p4' &&
+    state.kconfigOverrides.find((k) => k.key === 'CONFIG_ESP32P4_SELECTS_REV_LESS_V3')?.value === 'y';
+  const effectiveCpuMhz = p4RevLessV3 && cfg.cpuFreqMhz >= 400 ? 360 : cfg.cpuFreqMhz;
+  const effectiveCfg = effectiveCpuMhz === cfg.cpuFreqMhz ? cfg : { ...cfg, cpuFreqMhz: effectiveCpuMhz, apbFreqMhz: 90 };
+  const model = buildChipClockModel(chip, effectiveCfg, state.project.psramMode);
   const isRcFast = cfg.rtcFastSrc.startsWith('RC_FAST');
   const isXtalSlow = cfg.rtcSlowSrc === 'XTAL_32K';
   const clockWarnings = state.warnings.filter((w) => w.area === 'clock');
@@ -397,8 +402,19 @@ export function ClockTreePage({ state, chip, onUpdateClock }: ClockTreePageProps
         </div>
 
         {/* Real Clock Warnings */}
-        {clockWarnings.length > 0 && (
+        {(clockWarnings.length > 0 || (p4RevLessV3 && cfg.cpuFreqMhz >= 400) || chip.id === 'esp32c5') && (
           <div className="space-y-1.5">
+            {p4RevLessV3 && cfg.cpuFreqMhz >= 400 && (
+              <div className="p-2.5 rounded-lg border-2 border-black text-xs font-bold flex items-center gap-2 bg-[#FF6B9D]/40">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                ESP32-P4 pre-v3.0 (v1.0/v1.3) supports max 360 MHz. Generated code &amp; diagram clamp 400 MHz → 360 MHz (APB 90 MHz).
+              </div>
+            )}
+            {chip.id === 'esp32c5' && (
+              <div className="p-2.5 rounded-lg border-2 border-black text-xs font-bold flex items-center gap-2 bg-[#BAE6FD]/45">
+                ESP32-C5 uses runtime XTAL auto-detection (CONFIG_XTAL_FREQ_AUTO=y in sdkconfig.defaults covers both 40 MHz and 48 MHz crystals).
+              </div>
+            )}
             {clockWarnings.map((w) => (
               <div
                 key={w.id}
@@ -1075,7 +1091,7 @@ export function ClockTreePage({ state, chip, onUpdateClock }: ClockTreePageProps
                 h={cpuClk.h}
                 fill="#FFFFFF"
                 title="CPU_CLK"
-                value={`${cfg.cpuFreqMhz} MHz`}
+                value={`${effectiveCpuMhz} MHz`}
                 subtitle={chip.cores === 1 ? 'Core 0 Only' : 'Core 0 & Core 1'}
               />
 
@@ -1182,7 +1198,7 @@ export function ClockTreePage({ state, chip, onUpdateClock }: ClockTreePageProps
 
             <select
               aria-label="CPU clock frequency"
-              value={cfg.cpuFreqMhz}
+              value={effectiveCpuMhz}
               onChange={(e) => {
                 const nextCpu = Number(e.target.value);
                 update({
@@ -1202,11 +1218,14 @@ export function ClockTreePage({ state, chip, onUpdateClock }: ClockTreePageProps
                 lineHeight: 1.1,
               }}
             >
-              {chip.cpuFreqOptions.map((f) => (
-                <option key={f} value={f}>
-                  {f} MHz{f === chip.maxCpuFreqMhz ? ' (Max)' : ''}
-                </option>
-              ))}
+              {chip.cpuFreqOptions.map((f) => {
+                const blockedByRev = p4RevLessV3 && f >= 400;
+                return (
+                  <option key={f} value={f} disabled={blockedByRev}>
+                    {f} MHz{blockedByRev ? ' (v3.1+ only)' : f === chip.maxCpuFreqMhz ? ' (Max)' : ''}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>

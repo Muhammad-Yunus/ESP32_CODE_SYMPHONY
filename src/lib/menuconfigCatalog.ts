@@ -133,7 +133,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       {
         key: 'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE',
         label: 'Enable Runtime Assertions',
-        description: 'Keep configASSERT / assert() checks active in release builds.',
+        description: 'Keep configASSERT / assert() checks active (OFF emits CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE=y).',
         type: 'bool',
         defaultValue: 'y',
         dbCategory: 'system',
@@ -298,7 +298,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       {
         key: 'CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT',
         label: 'Panic Behavior: Print Backtrace & Reboot',
-        description: 'Prints crash register dump/backtrace and resets chip automatically.',
+        description: 'ON prints crash dump & reboots. OFF switches to Print Backtrace & Halt (CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y).',
         type: 'bool',
         defaultValue: 'y',
         dbCategory: 'system',
@@ -338,10 +338,11 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       {
         key: 'CONFIG_FREERTOS_USE_TICKLESS_IDLE',
         label: 'Tickless Idle (Auto Light-Sleep)',
-        description: 'Suppresses periodic ticks during idle so CPU enters light sleep.',
+        description: 'Suppresses periodic ticks during idle so CPU enters light sleep (requires CONFIG_PM_ENABLE).',
         type: 'bool',
         defaultValue: 'n',
         dbCategory: 'power',
+        dependsOn: 'CONFIG_PM_ENABLE',
       },
       {
         key: 'CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP',
@@ -441,7 +442,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       {
         key: 'CONFIG_LOG_TIMESTAMP_SOURCE_RTOS',
         label: 'RTOS Tick Timestamp',
-        description: 'Use FreeRTOS millisecond ticks (disable for wall-clock system time).',
+        description: 'ON uses FreeRTOS millisecond ticks. OFF switches to wall-clock system time (CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM=y).',
         type: 'bool',
         defaultValue: 'y',
         dbCategory: 'system',
@@ -647,7 +648,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       {
         key: 'CONFIG_BT_NIMBLE_ENABLED',
         label: 'Use NimBLE Host Stack (BLE Only)',
-        description: 'Lightweight Apache NimBLE stack (~50% less DRAM than Bluedroid).',
+        description: 'Lightweight Apache NimBLE stack (~50% less DRAM than Bluedroid). Mutually exclusive with Bluedroid when BT is enabled.',
         type: 'bool',
         defaultValue: 'n',
         dbCategory: 'wireless',
@@ -657,7 +658,7 @@ export const MENUCONFIG_SECTIONS: MenuconfigSection[] = [
       {
         key: 'CONFIG_BT_BLUEDROID_ENABLED',
         label: 'Use Bluedroid Host Stack (BLE + Classic)',
-        description: 'Full Espressif Bluedroid stack (required for BT Classic A2DP/SPP on ESP32).',
+        description: 'Full Espressif Bluedroid stack (required for BT Classic A2DP/SPP on ESP32). Mutually exclusive with NimBLE when BT is enabled.',
         type: 'bool',
         defaultValue: 'n',
         dbCategory: 'wireless',

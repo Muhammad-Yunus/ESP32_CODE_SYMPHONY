@@ -313,11 +313,17 @@ function buildArtifactsWithMeta(
     project.chipTarget === 'esp32p4' && sdkMap.get('CONFIG_ESP32P4_SELECTS_REV_LESS_V3') === 'y';
   const effectiveCpuFreqMhz =
     p4RevLessV3 && clockConfig.cpuFreqMhz >= 400 ? 360 : clockConfig.cpuFreqMhz;
+  const effectiveApbFreqMhz =
+    project.chipTarget === 'esp32p4'
+      ? effectiveCpuFreqMhz >= 400
+        ? 100
+        : 90
+      : clockConfig.apbFreqMhz;
   setLocked(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_${effectiveCpuFreqMhz}`, 'y');
   setLocked('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ', String(effectiveCpuFreqMhz));
   if (p4RevLessV3 && clockConfig.cpuFreqMhz >= 400) {
     addNote(
-      '# Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz because CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y (prevents rtc_clk_cpu_freq_mhz_to_config(400) assert crash at clk.c:105 on rev v1.0/v1.3)'
+      '# Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz (APB 90MHz) because CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y (prevents rtc_clk_cpu_freq_mhz_to_config(400) assert crash at clk.c:105 on rev v1.0/v1.3)'
     );
   } else if (project.chipTarget === 'esp32p4' && effectiveCpuFreqMhz >= 400) {
     setLocked('CONFIG_IDF_EXPERIMENTAL_FEATURES', 'y');
@@ -422,6 +428,9 @@ function buildArtifactsWithMeta(
     setLocked('CONFIG_RTC_CLK_SRC_INT_RC', 'y');
     sdkMap.set('CONFIG_RTC_CLK_SRC_EXT_CRYS', 'n');
   }
+  addNote(
+    `# RTC_FAST clock source: ${clockConfig.rtcFastSrc} (applied at runtime in studio_board_init() via soc/rtc.h)`
+  );
 
   // FreeRTOS SMP vs Unicore & static allocation guarantee
   setLocked('CONFIG_FREERTOS_UNICORE', profile.cores === 1 ? 'y' : 'n');
@@ -540,6 +549,47 @@ function buildArtifactsWithMeta(
     sdkMap.set('CONFIG_FREERTOS_CHECK_STACKOVERFLOW_NONE', 'n');
   }
 
+  // Enforce compiler assertions choice pair
+  if (sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE') === 'n') {
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE', 'y');
+    addNote('# Set CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE=y to complete Kconfig assertions choice');
+  } else if (sdkMap.get('CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE') === 'y') {
+    sdkMap.set('CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE', 'n');
+  }
+
+  // Enforce ESP system panic choice pair
+  if (sdkMap.get('CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT') === 'n') {
+    sdkMap.set('CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT', 'y');
+    addNote('# Switched panic handler to CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y (print backtrace & halt)');
+  } else if (sdkMap.get('CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT') === 'y') {
+    sdkMap.set('CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT', 'n');
+  }
+
+  // Enforce log timestamp source choice pair
+  if (sdkMap.get('CONFIG_LOG_TIMESTAMP_SOURCE_RTOS') === 'n') {
+    sdkMap.set('CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM', 'y');
+    addNote('# Switched log timestamp to CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM=y (wall-clock system time)');
+  } else if (sdkMap.get('CONFIG_LOG_TIMESTAMP_SOURCE_RTOS') === 'y') {
+    sdkMap.set('CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM', 'n');
+  }
+
+  // Keep LOG_MAXIMUM_LEVEL >= LOG_DEFAULT_LEVEL when both are configured
+  const rawLogDef = sdkMap.get('CONFIG_LOG_DEFAULT_LEVEL');
+  const rawLogMax = sdkMap.get('CONFIG_LOG_MAXIMUM_LEVEL');
+  if (rawLogDef !== undefined && /^[0-5]$/.test(rawLogDef.trim())) {
+    const defNum = parseInt(rawLogDef.trim(), 10);
+    const maxNum =
+      rawLogMax !== undefined && /^[0-5]$/.test(rawLogMax.trim())
+        ? parseInt(rawLogMax.trim(), 10)
+        : 3;
+    if (maxNum < defNum) {
+      sdkMap.set('CONFIG_LOG_MAXIMUM_LEVEL', String(defNum));
+      addNote(
+        `# Raised CONFIG_LOG_MAXIMUM_LEVEL to ${defNum} to match CONFIG_LOG_DEFAULT_LEVEL=${defNum}`
+      );
+    }
+  }
+
   // Enforce Wi-Fi capability & parent-child gating
   const wifiEnabled = profile.wireless.internalRadio && sdkMap.get('CONFIG_ESP_WIFI_ENABLED') === 'y';
   if (!wifiEnabled) {
@@ -632,13 +682,10 @@ function buildArtifactsWithMeta(
   }
 
   // Enforce Power Management & Tickless Idle dependency & parent-child gating
+  // Note: FREERTOS_USE_TICKLESS_IDLE depends on PM_ENABLE in ESP-IDF v5/v6 (NOT the reverse),
+  // so DFS (PM_ENABLE=y) works with explicit TICKLESS_IDLE=n.
   const pmEnabled = sdkMap.get('CONFIG_PM_ENABLE') === 'y';
-  if (pmEnabled) {
-    if (sdkMap.get('CONFIG_FREERTOS_USE_TICKLESS_IDLE') !== 'y') {
-      sdkMap.set('CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'y');
-      addNote('# Auto-enabled CONFIG_FREERTOS_USE_TICKLESS_IDLE=y required by CONFIG_PM_ENABLE');
-    }
-  } else {
+  if (!pmEnabled) {
     // FREERTOS_USE_TICKLESS_IDLE is hidden when PM_ENABLE=n in IDF v6.x
     sdkMap.delete('CONFIG_FREERTOS_USE_TICKLESS_IDLE');
     sdkMap.delete('CONFIG_PM_DFS_INIT_AUTO');
@@ -760,11 +807,27 @@ project(${sanitizeCIdent(project.name)})
     '4': 'CONFIG_BOOTLOADER_LOG_LEVEL_DEBUG',
     '5': 'CONFIG_BOOTLOADER_LOG_LEVEL_VERBOSE',
   };
+  const logLevelSuffixes: Record<string, string> = {
+    '0': 'NONE',
+    '1': 'ERROR',
+    '2': 'WARN',
+    '3': 'INFO',
+    '4': 'DEBUG',
+    '5': 'VERBOSE',
+  };
   for (const [key, val] of sdkMap.entries()) {
     const trimmed = val.trim();
     if (!trimmed) continue;
     if (key === 'CONFIG_BOOTLOADER_LOG_LEVEL' && bootLogLevelChoices[trimmed]) {
       orderedLines.push(`${bootLogLevelChoices[trimmed]}=y`);
+      continue;
+    }
+    if (key === 'CONFIG_LOG_DEFAULT_LEVEL' && logLevelSuffixes[trimmed]) {
+      orderedLines.push(`CONFIG_LOG_DEFAULT_LEVEL_${logLevelSuffixes[trimmed]}=y`);
+      continue;
+    }
+    if (key === 'CONFIG_LOG_MAXIMUM_LEVEL' && logLevelSuffixes[trimmed]) {
+      orderedLines.push(`CONFIG_LOG_MAXIMUM_LEVEL_${logLevelSuffixes[trimmed]}=y`);
       continue;
     }
     if (/^CONFIG_[A-Z0-9_]+$/.test(trimmed)) {
@@ -815,6 +878,18 @@ project(${sanitizeCIdent(project.name)})
     return `  ${c.registryName}: "${ver}"`;
   });
   const hasMqttComponent = activeComponents.some((c) => c.registryName === 'espressif/mqtt');
+  const hasHostedComponent = activeComponents.some((c) => c.registryName === 'espressif/esp_hosted');
+  const hasWifiRemoteComponent = activeComponents.some((c) => c.registryName === 'espressif/esp_wifi_remote');
+  const wifiRemoteEnabled = espHostedEnabled && sdkMap.get('CONFIG_ESP_WIFI_REMOTE_ENABLED') !== 'n';
+  const autoHostedLines: string[] = [];
+  if (espHostedEnabled && !hasHostedComponent) {
+    autoHostedLines.push(`  espressif/esp_hosted: "^1.2.0"`);
+    compNotes.push('## Auto-added espressif/esp_hosted because CONFIG_ESP_HOSTED_ENABLED=y');
+  }
+  if (wifiRemoteEnabled && !hasWifiRemoteComponent) {
+    autoHostedLines.push(`  espressif/esp_wifi_remote: "^0.6.0"`);
+    compNotes.push('## Auto-added espressif/esp_wifi_remote because CONFIG_ESP_WIFI_REMOTE_ENABLED=y');
+  }
   const mqttManifestLines =
     mqttEnabled && !hasMqttComponent
       ? [
@@ -834,6 +909,7 @@ project(${sanitizeCIdent(project.name)})
     `  idf:`,
     `    version: "${profile.recommendedIdfMinVersion}"`,
     ...formattedCompLines,
+    ...autoHostedLines,
     ...mqttManifestLines,
   ];
 
@@ -892,9 +968,16 @@ extern "C" {
 ${pinDefines.join('\n')}
 
 // Clock Tree Reference (Actual root clocks calibrated by ESP-IDF bootloader)
-#define STUDIO_XTAL_MHZ       ${clockConfig.xtalMhz}
+#define STUDIO_XTAL_MHZ       ${clockConfig.xtalMhz}${project.chipTarget === 'esp32c5' ? ' // ESP32-C5 sdkconfig uses CONFIG_XTAL_FREQ_AUTO=y (auto-detects 40/48 MHz)' : ''}
 #define STUDIO_CPU_FREQ_MHZ   ${effectiveCpuFreqMhz}
-#define STUDIO_APB_FREQ_MHZ   ${clockConfig.apbFreqMhz}
+#define STUDIO_APB_FREQ_MHZ   ${effectiveApbFreqMhz}
+#define STUDIO_RTC_FAST_SRC   "${clockConfig.rtcFastSrc}"
+#define STUDIO_RTC_SLOW_SRC   "${clockConfig.rtcSlowSrc}"
+
+// Power & Sleep Configuration Reference
+#define STUDIO_SLEEP_MODE_${sleepConfig.mode.toUpperCase()} 1
+#define STUDIO_SLEEP_DURATION_MS ${sleepConfig.sleepMs}ULL
+#define STUDIO_BATTERY_MAH    ${sleepConfig.batteryMah}
 
 esp_err_t studio_board_init(void);
 esp_err_t studio_ledc_init(void);
@@ -974,8 +1057,13 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
     }
   }
   const usesDeepSleepGpioWake =
+    sleepConfig.mode === 'deep' &&
     wakeSources.includes('gpio_wakeup') &&
     profile.features.supportsGpioDeepSleepWakeup &&
+    rtcWakePins.length > 0;
+  const usesLightSleepGpioWake =
+    sleepConfig.mode === 'light' &&
+    wakeSources.includes('gpio_wakeup') &&
     rtcWakePins.length > 0;
   if (usesDeepSleepGpioWake) {
     const maskExpr = rtcWakePins.map((p) => `(1ULL << GPIO_NUM_${p.gpioNum})`).join(' | ');
@@ -986,9 +1074,16 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
       `    ESP_ERROR_CHECK(esp_deep_sleep_enable_gpio_wakeup(${maskExpr}, ESP_GPIO_WAKEUP_GPIO_LOW));`,
       `#endif`
     );
+  } else if (usesLightSleepGpioWake) {
+    for (const p of rtcWakePins) {
+      sleepBodyLines.push(
+        `    ESP_ERROR_CHECK(gpio_wakeup_enable(GPIO_NUM_${p.gpioNum}, GPIO_INTR_LOW_LEVEL));`
+      );
+    }
+    sleepBodyLines.push(`    ESP_ERROR_CHECK(esp_sleep_enable_gpio_wakeup());`);
   } else if (wakeSources.includes('gpio_wakeup') && profile.features.supportsGpioDeepSleepWakeup) {
     sleepBodyLines.push(
-      `    // Deep-sleep GPIO wakeup selected: mark LP/RTC GPIOs in Pinout tab`
+      `    // ${sleepConfig.mode === 'light' ? 'Light' : 'Deep'}-sleep GPIO wakeup selected: mark LP/RTC GPIOs in Pinout tab`
     );
   }
   if (wakeSources.includes('touch') && profile.features.touch) {
@@ -1107,15 +1202,21 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
   );
   const needsIdfVersionInclude = usesDeepSleepGpioWake || usesExt1Wake;
 
+  const rtcFastIsXtalDiv = clockConfig.rtcFastSrc === 'XTAL_DIV';
+  const rtcFastInitSnippet = rtcFastIsXtalDiv
+    ? `    // Configure RTC_FAST clock source -> XTAL_DIV (from Clock Tree)\n#if defined(SOC_RTC_FAST_CLK_SRC_XTAL_D2)\n    rtc_clk_fast_src_set(SOC_RTC_FAST_CLK_SRC_XTAL_D2);\n#elif defined(SOC_RTC_FAST_CLK_SRC_XTAL_D4)\n    rtc_clk_fast_src_set(SOC_RTC_FAST_CLK_SRC_XTAL_D4);\n#elif defined(SOC_RTC_FAST_CLK_SRC_XTAL_DIV)\n    rtc_clk_fast_src_set(SOC_RTC_FAST_CLK_SRC_XTAL_DIV);\n#endif\n`
+    : `    // Configure RTC_FAST clock source -> ${clockConfig.rtcFastSrc} (from Clock Tree)\n#if defined(SOC_RTC_FAST_CLK_SRC_RC_FAST)\n    rtc_clk_fast_src_set(SOC_RTC_FAST_CLK_SRC_RC_FAST);\n#endif\n`;
+
   const boardInitC = `#include "board_init.h"
 #include "esp_log.h"
+#include "soc/rtc.h"
 ${needsIdfVersionInclude ? '#include "esp_idf_version.h"\n' : ''}${hasLedc ? '#include "driver/ledc.h"\n' : ''}#include "esp_sleep.h"
 ${adcConfigs.length > 0 ? `#include "esp_adc/adc_oneshot.h"\n#include "esp_adc/adc_cali.h"\n#include "esp_adc/adc_cali_scheme.h"\n` : ''}
 static const char *TAG = "BOARD_INIT";
 ${adcStaticHandles.length > 0 ? adcStaticHandles.join('\n') + '\n' : ''}
 esp_err_t studio_board_init(void) {
     ESP_LOGI(TAG, "Initializing ${project.boardPreset} (${profile.displayName})");
-${skippedGpioComments.length > 0 ? skippedGpioComments.join('\n') + '\n\n' : ''}${
+${rtcFastInitSnippet}${skippedGpioComments.length > 0 ? '\n' + skippedGpioComments.join('\n') + '\n\n' : '\n'}${
   configuredGpioPins.length === 0
     ? '    // No custom GPIO pins requiring direct gpio_config()'
     : `    gpio_config_t io_conf = {0};\n\n` +
@@ -1614,6 +1715,34 @@ export function auditProjectAlignment(
         message: `Deprecated/non-existent symbol ${banned} emitted in sdkconfig.defaults`,
       });
     }
+  }
+  if (/^CONFIG_LOG_(DEFAULT|MAXIMUM)_LEVEL=\d+$/m.test(sdkText)) {
+    issues.push({
+      severity: 'error',
+      code: 'derived-log-level',
+      message: 'Raw CONFIG_LOG_DEFAULT_LEVEL / CONFIG_LOG_MAXIMUM_LEVEL int emitted; use _NONE/_ERROR/_WARN/_INFO/_DEBUG/_VERBOSE choice symbols.',
+    });
+  }
+  if (/^CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y$/m.test(sdkText)) {
+    const hasOta = state.partitions.some((p) => p.type === 'app' && p.subtype.startsWith('ota_'));
+    const hasOtaData = state.partitions.some((p) => p.type === 'data' && p.subtype === 'ota');
+    if (!hasOta || !hasOtaData) {
+      issues.push({
+        severity: 'warning',
+        code: 'rollback-without-ota',
+        message: 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y is enabled, but partitions.csv is missing otadata or ota_0/ota_1 partitions.',
+      });
+    }
+  }
+  const boardHArt = artifacts.find((a) => a.path === 'main/board_init.h');
+  const hCpuMatch = boardHArt?.content.match(/^#define\s+STUDIO_CPU_FREQ_MHZ\s+(\d+)/m);
+  const sdkCpuForCheck = sdkText.match(/^CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=(\d+)$/m);
+  if (hCpuMatch && sdkCpuForCheck && hCpuMatch[1] !== sdkCpuForCheck[1]) {
+    issues.push({
+      severity: 'error',
+      code: 'cpu-header-mismatch',
+      message: `board_init.h STUDIO_CPU_FREQ_MHZ=${hCpuMatch[1]} differs from sdkconfig.defaults CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=${sdkCpuForCheck[1]}`,
+    });
   }
 
   // Verify target matches project config

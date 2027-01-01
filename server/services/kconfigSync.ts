@@ -59,6 +59,24 @@ const BOOTLOADER_LOG_CHOICE_VALUES: Record<string, string> = {
   CONFIG_BOOTLOADER_LOG_LEVEL_VERBOSE: '5',
 };
 
+const LOG_DEFAULT_LEVEL_CHOICES: Record<string, string> = {
+  CONFIG_LOG_DEFAULT_LEVEL_NONE: '0',
+  CONFIG_LOG_DEFAULT_LEVEL_ERROR: '1',
+  CONFIG_LOG_DEFAULT_LEVEL_WARN: '2',
+  CONFIG_LOG_DEFAULT_LEVEL_INFO: '3',
+  CONFIG_LOG_DEFAULT_LEVEL_DEBUG: '4',
+  CONFIG_LOG_DEFAULT_LEVEL_VERBOSE: '5',
+};
+
+const LOG_MAXIMUM_LEVEL_CHOICES: Record<string, string> = {
+  CONFIG_LOG_MAXIMUM_LEVEL_NONE: '0',
+  CONFIG_LOG_MAXIMUM_LEVEL_ERROR: '1',
+  CONFIG_LOG_MAXIMUM_LEVEL_WARN: '2',
+  CONFIG_LOG_MAXIMUM_LEVEL_INFO: '3',
+  CONFIG_LOG_MAXIMUM_LEVEL_DEBUG: '4',
+  CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE: '5',
+};
+
 function deleteKconfig(projectId: string, key: string) {
   db.delete(schema.kconfigOverrides)
     .where(and(eq(schema.kconfigOverrides.projectId, projectId), eq(schema.kconfigOverrides.key, key)))
@@ -182,10 +200,16 @@ export function importSdkconfigText(
         normalizedKey === 'CONFIG_ESPTOOLPY_BEFORE_NORESET' ||
         normalizedKey === 'CONFIG_ESPTOOLPY_AFTER_NORESET' ||
         normalizedKey === 'CONFIG_FREERTOS_CHECK_STACKOVERFLOW_NONE' ||
+        normalizedKey === 'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE' ||
+        normalizedKey === 'CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT' ||
+        normalizedKey === 'CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM' ||
         normalizedKey === 'CONFIG_ESP_CONSOLE_UART_DEFAULT' ||
         normalizedKey === 'CONFIG_ESP_CONSOLE_UART_CUSTOM' ||
         normalizedKey === 'CONFIG_ESP_CONSOLE_UART_NUM' ||
         normalizedKey === 'CONFIG_COMPILER_OPTIMIZATION_DEBUG' ||
+        normalizedKey in LOG_DEFAULT_LEVEL_CHOICES ||
+        normalizedKey in LOG_MAXIMUM_LEVEL_CHOICES ||
+        normalizedKey in BOOTLOADER_LOG_CHOICE_VALUES ||
         normalizedKey.startsWith('CONFIG_XTAL_FREQ_') ||
         normalizedKey.startsWith('CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_') ||
         normalizedKey.startsWith('CONFIG_ESPTOOLPY_FLASHSIZE_') ||
@@ -329,6 +353,30 @@ export function importSdkconfigText(
       }
       return;
     }
+    if (key === 'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE') {
+      stageDelete(key);
+      if (val === 'y') {
+        stageUpsert('CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE', 'n');
+        importedKeys++;
+      }
+      return;
+    }
+    if (key === 'CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT') {
+      stageDelete(key);
+      if (val === 'y') {
+        stageUpsert('CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT', 'n');
+        importedKeys++;
+      }
+      return;
+    }
+    if (key === 'CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM') {
+      stageDelete(key);
+      if (val === 'y') {
+        stageUpsert('CONFIG_LOG_TIMESTAMP_SOURCE_RTOS', 'n');
+        importedKeys++;
+      }
+      return;
+    }
     if (
       key === 'CONFIG_ESP_CONSOLE_UART_DEFAULT' ||
       key === 'CONFIG_ESP_CONSOLE_UART_CUSTOM' ||
@@ -361,6 +409,28 @@ export function importSdkconfigText(
       if (val === 'y') {
         stageDelete(key);
         stageUpsert('CONFIG_BOOTLOADER_LOG_LEVEL', bootLogLevel);
+        importedKeys++;
+      } else {
+        stageDelete(key);
+      }
+      return;
+    }
+    const logDefLevel = LOG_DEFAULT_LEVEL_CHOICES[key];
+    if (logDefLevel !== undefined) {
+      if (val === 'y') {
+        stageDelete(key);
+        stageUpsert('CONFIG_LOG_DEFAULT_LEVEL', logDefLevel);
+        importedKeys++;
+      } else {
+        stageDelete(key);
+      }
+      return;
+    }
+    const logMaxLevel = LOG_MAXIMUM_LEVEL_CHOICES[key];
+    if (logMaxLevel !== undefined) {
+      if (val === 'y') {
+        stageDelete(key);
+        stageUpsert('CONFIG_LOG_MAXIMUM_LEVEL', logMaxLevel);
         importedKeys++;
       } else {
         stageDelete(key);
@@ -473,7 +543,12 @@ export function importSdkconfigText(
     }
     if (cpuFreqMhz || xtalMhz || flashFreqMhz || flashMode || rtcSlowSrc) {
       const clockUpdates: Record<string, unknown> = {};
-      if (cpuFreqMhz) clockUpdates.cpuFreqMhz = cpuFreqMhz;
+      if (cpuFreqMhz) {
+        clockUpdates.cpuFreqMhz = cpuFreqMhz;
+        if (effectiveTarget === 'esp32p4') {
+          clockUpdates.apbFreqMhz = cpuFreqMhz >= 400 ? 100 : 90;
+        }
+      }
       if (xtalMhz) clockUpdates.xtalMhz = xtalMhz;
       if (flashFreqMhz) clockUpdates.flashFreqMhz = flashFreqMhz;
       if (flashMode) clockUpdates.flashMode = flashMode;

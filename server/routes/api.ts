@@ -408,7 +408,7 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
               .get();
             if (currentClock && currentClock.cpuFreqMhz >= 400) {
               db.update(schema.clockConfigs)
-                .set({ cpuFreqMhz: 360 })
+                .set({ cpuFreqMhz: 360, apbFreqMhz: 90 })
                 .where(eq(schema.clockConfigs.projectId, id))
                 .run();
             }
@@ -770,7 +770,8 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         .get();
       if (revLessV3?.value === 'y') {
         nextClock.cpuFreqMhz = 360;
-        logger.warn('config', 'Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz for REV_LESS_V3', {
+        nextClock.apbFreqMhz = 90;
+        logger.warn('config', 'Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz (APB 90MHz) for REV_LESS_V3', {
           projectId,
         });
       }
@@ -1040,10 +1041,10 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         .get();
       if (currentClock && currentClock.cpuFreqMhz >= 400) {
         db.update(schema.clockConfigs)
-          .set({ cpuFreqMhz: 360 })
+          .set({ cpuFreqMhz: 360, apbFreqMhz: 90 })
           .where(eq(schema.clockConfigs.projectId, projectId))
           .run();
-        logger.warn('config', 'Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz for REV_LESS_V3', {
+        logger.warn('config', 'Clamped ESP32-P4 CPU frequency 400MHz -> 360MHz (APB 90MHz) for REV_LESS_V3', {
           projectId,
           prevCpuFreqMhz: currentClock.cpuFreqMhz,
         });
