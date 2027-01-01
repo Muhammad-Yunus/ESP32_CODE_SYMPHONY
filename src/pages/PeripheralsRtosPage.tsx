@@ -111,9 +111,14 @@ export function PeripheralsRtosPage({
   const [newTaskStack, setNewTaskStack] = useState(4096);
   const [newTaskPrio, setNewTaskPrio] = useState(3);
   const [newTaskStatic, setNewTaskStatic] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskStack, setEditTaskStack] = useState(4096);
+  const [editTaskPrio, setEditTaskPrio] = useState(3);
 
   const [newSyncName, setNewSyncName] = useState('');
   const [newSyncType, setNewSyncType] = useState<'queue' | 'mutex' | 'semaphore' | 'event_group'>('queue');
+  const [newSyncLength, setNewSyncLength] = useState(16);
+  const [newSyncItemSize, setNewSyncItemSize] = useState(8);
 
   const [newDmaPeriph, setNewDmaPeriph] = useState(chip.dma.peripherals[0] || 'SPI2');
   const [newDmaDir, setNewDmaDir] = useState<'tx' | 'rx' | 'both'>('both');
@@ -144,6 +149,7 @@ export function PeripheralsRtosPage({
     const firstAdc = chip.pins.find((p) => p.adc)?.gpio ?? chip.pins[0]?.gpio ?? 0;
     setNewAdcGpio(firstAdc);
     setEditingTimerId(null);
+    setEditingTaskId(null);
   }, [chip.id, state.project.id]);
 
   useEffect(() => {
@@ -378,15 +384,24 @@ export function PeripheralsRtosPage({
                         {kcOpt && (
                           <button
                             type="button"
-                            onClick={() =>
-                              onSetKconfig(
-                                kcOpt.key,
-                                kcVal ? 'n' : 'y',
+                            onClick={async () => {
+                              const nextVal = kcVal ? 'n' : 'y';
+                              const cat =
                                 item.id === 'WIFI' || item.id === 'BT' || item.id === 'IEEE802154' || item.id === 'SDIO'
                                   ? 'wireless'
-                                  : 'system'
-                              )
-                            }
+                                  : 'system';
+                              await onSetKconfig(kcOpt.key, nextVal, cat);
+                              if (kcOpt.key === 'CONFIG_ESP_HOSTED_ENABLED') {
+                                await onSetKconfig('CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE', nextVal, 'wireless');
+                              } else if (kcOpt.key === 'CONFIG_BT_ENABLED' && nextVal === 'y') {
+                                const hasBluedroid =
+                                  state.kconfigOverrides.find((k) => k.key === 'CONFIG_BT_BLUEDROID_ENABLED')?.value === 'y';
+                                if (!hasBluedroid) {
+                                  await onSetKconfig('CONFIG_BT_NIMBLE_ENABLED', 'y', 'wireless');
+                                  await onSetKconfig('CONFIG_BT_BLUEDROID_ENABLED', 'n', 'wireless');
+                                }
+                              }
+                            }}
                             className={`w-full px-2 py-1 rounded border-2 border-black text-[10px] font-mono font-bold flex items-center justify-between ${
                               kcVal ? 'bg-[#4ADE80]' : 'bg-slate-100 hover:bg-slate-200'
                             }`}
@@ -433,7 +448,9 @@ export function PeripheralsRtosPage({
                     </tr>
                   </thead>
                   <tbody className="divide-y-2 divide-black/10">
-                    {state.rtosTasks.map((task) => (
+                    {state.rtosTasks.map((task) => {
+                      const isEditing = editingTaskId === task.id;
+                      return (
                       <tr key={task.id} className="bg-white">
                         <td className="px-3 py-2 font-mono font-bold">{task.name}</td>
                         <td className="px-3 py-2">
@@ -466,8 +483,37 @@ export function PeripheralsRtosPage({
                             )}
                           </select>
                         </td>
-                        <td className="px-3 py-2 font-mono">{task.stackSize} B</td>
-                        <td className="px-3 py-2 font-mono">Priority: {task.priority}</td>
+                        <td className="px-3 py-2 font-mono">
+                          {isEditing ? (
+                            <input
+                              type="number"
+                              step={512}
+                              min={1024}
+                              max={65536}
+                              value={editTaskStack}
+                              onChange={(e) => setEditTaskStack(Number(e.target.value))}
+                              className="nb-input w-24 py-0.5 px-1.5 text-[11px] font-mono"
+                              aria-label={`${task.name} stack size`}
+                            />
+                          ) : (
+                            `${task.stackSize} B`
+                          )}
+                        </td>
+                        <td className="px-3 py-2 font-mono">
+                          {isEditing ? (
+                            <input
+                              type="number"
+                              min={0}
+                              max={24}
+                              value={editTaskPrio}
+                              onChange={(e) => setEditTaskPrio(Number(e.target.value))}
+                              className="nb-input w-16 py-0.5 px-1.5 text-[11px] font-mono"
+                              aria-label={`${task.name} priority`}
+                            />
+                          ) : (
+                            `Priority: ${task.priority}`
+                          )}
+                        </td>
                         <td className="px-3 py-2">
                           <button
                             type="button"
@@ -493,18 +539,59 @@ export function PeripheralsRtosPage({
                             {task.enabled ? 'ON' : 'OFF'}
                           </button>
                         </td>
-                        <td className="px-3 py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => onDeleteTask(task.id)}
-                            className="p-1 rounded border border-black hover:bg-[#FF6B9D]"
-                            title="Delete task"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {isEditing ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                title="Save stack & priority"
+                                onClick={async () => {
+                                  const safeStack = Math.min(65536, Math.max(1024, Math.round(Number(editTaskStack) || 1024)));
+                                  const safePrio = Math.min(24, Math.max(0, Math.round(Number(editTaskPrio) || 0)));
+                                  await onUpdateTask(task.id, { stackSize: safeStack, priority: safePrio });
+                                  setEditingTaskId(null);
+                                }}
+                                className="p-1 rounded border border-black bg-[#4ADE80]"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Cancel edit"
+                                onClick={() => setEditingTaskId(null)}
+                                className="p-1 rounded border border-black bg-white"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                title="Edit stack size & priority"
+                                onClick={() => {
+                                  setEditingTaskId(task.id);
+                                  setEditTaskStack(task.stackSize);
+                                  setEditTaskPrio(task.priority);
+                                }}
+                                className="p-1 rounded border border-black hover:bg-[#FFE066]"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteTask(task.id)}
+                                className="p-1 rounded border border-black hover:bg-[#FF6B9D]"
+                                title="Delete task"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -609,32 +696,87 @@ export function PeripheralsRtosPage({
                   </div>
                 ))}
               </div>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input
-                  value={newSyncName}
-                  onChange={(e) => setNewSyncName(e.target.value)}
-                  placeholder="xDataQueue"
-                  className="nb-input py-1.5 text-xs font-mono"
-                />
-                <select
-                  value={newSyncType}
-                  onChange={(e) => setNewSyncType(e.target.value as 'queue' | 'mutex' | 'semaphore' | 'event_group')}
-                  className="nb-select py-1.5 text-xs"
-                >
-                  <option value="queue">Queue</option>
-                  <option value="mutex">Mutex</option>
-                  <option value="semaphore">Semaphore</option>
-                  <option value="event_group">Event Group</option>
-                </select>
+              <div className="flex flex-wrap items-end gap-2 pt-1">
+                <div className="flex-1 min-w-[140px]">
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">Name</label>
+                  <input
+                    value={newSyncName}
+                    onChange={(e) => setNewSyncName(e.target.value)}
+                    placeholder="xDataQueue"
+                    className="nb-input w-full py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">Type</label>
+                  <select
+                    value={newSyncType}
+                    onChange={(e) => {
+                      const next = e.target.value as 'queue' | 'mutex' | 'semaphore' | 'event_group';
+                      setNewSyncType(next);
+                      if (next === 'queue') {
+                        setNewSyncLength(16);
+                        setNewSyncItemSize(8);
+                      } else if (next === 'semaphore') {
+                        setNewSyncLength(1);
+                        setNewSyncItemSize(0);
+                      } else {
+                        setNewSyncLength(1);
+                        setNewSyncItemSize(0);
+                      }
+                    }}
+                    className="nb-select py-1.5 text-xs"
+                  >
+                    <option value="queue">Queue</option>
+                    <option value="mutex">Mutex</option>
+                    <option value="semaphore">Semaphore</option>
+                    <option value="event_group">Event Group</option>
+                  </select>
+                </div>
+                {(newSyncType === 'queue' || newSyncType === 'semaphore') && (
+                  <div>
+                    <label className="block text-[10px] font-extrabold uppercase mb-1">
+                      {newSyncType === 'queue' ? 'Length' : 'Max Count'}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1024}
+                      value={newSyncLength}
+                      onChange={(e) => setNewSyncLength(Number(e.target.value))}
+                      className="nb-input w-20 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                )}
+                {newSyncType === 'queue' && (
+                  <div>
+                    <label className="block text-[10px] font-extrabold uppercase mb-1">Item (B)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={4096}
+                      value={newSyncItemSize}
+                      onChange={(e) => setNewSyncItemSize(Number(e.target.value))}
+                      className="nb-input w-20 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
                     if (!newSyncName.trim()) return;
+                    const len =
+                      newSyncType === 'queue' || newSyncType === 'semaphore'
+                        ? Math.min(1024, Math.max(1, Math.round(Number(newSyncLength) || 1)))
+                        : 1;
+                    const itemSz =
+                      newSyncType === 'queue'
+                        ? Math.min(4096, Math.max(1, Math.round(Number(newSyncItemSize) || 1)))
+                        : 0;
                     await onCreateSync({
                       name: newSyncName.trim(),
                       type: newSyncType,
-                      length: newSyncType === 'queue' ? 16 : 1,
-                      itemSize: newSyncType === 'queue' ? 8 : 0,
+                      length: len,
+                      itemSize: itemSz,
                     });
                     setNewSyncName('');
                   }}

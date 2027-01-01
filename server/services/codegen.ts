@@ -1081,9 +1081,12 @@ ${wrapUserBlock('CUSTOM_DECLS', '// Add custom declarations or pin macros here â
       );
     }
     sleepBodyLines.push(`    ESP_ERROR_CHECK(esp_sleep_enable_gpio_wakeup());`);
-  } else if (wakeSources.includes('gpio_wakeup') && profile.features.supportsGpioDeepSleepWakeup) {
+  } else if (
+    wakeSources.includes('gpio_wakeup') &&
+    (sleepConfig.mode === 'light' || profile.features.supportsGpioDeepSleepWakeup)
+  ) {
     sleepBodyLines.push(
-      `    // ${sleepConfig.mode === 'light' ? 'Light' : 'Deep'}-sleep GPIO wakeup selected: mark LP/RTC GPIOs in Pinout tab`
+      `    // ${sleepConfig.mode === 'light' ? 'Light' : 'Deep'}-sleep GPIO wakeup selected: mark ${sleepConfig.mode === 'light' ? 'RTC IO' : 'LP/RTC'} GPIOs in Pinout tab`
     );
   }
   if (wakeSources.includes('touch') && profile.features.touch) {

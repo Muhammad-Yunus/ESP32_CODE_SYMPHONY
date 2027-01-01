@@ -310,6 +310,18 @@ export function computeEstimatesAndWarnings(input: {
       message: `Touch sensor wake-up is NOT supported on ${profile.shortName}.`,
     });
   }
+  if (
+    input.sleepConfig.mode === 'deep' &&
+    wakeSources.includes('gpio_wakeup') &&
+    !profile.features.supportsGpioDeepSleepWakeup
+  ) {
+    warnings.push({
+      id: 'sleep-gpio-deep-na',
+      severity: 'error',
+      area: 'sleep',
+      message: `Deep-sleep GPIO wake-up is not supported on ${profile.shortName}. Switch to Light Sleep or use EXT0/EXT1.`,
+    });
+  }
 
   // DMA Overflow & Peripheral Support Check
   const dmaChannelsUsed = input.dmaChannels.length;

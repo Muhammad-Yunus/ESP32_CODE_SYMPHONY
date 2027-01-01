@@ -912,6 +912,9 @@ export function PinoutPage({
                       ? ' (conflicts w/ Wi-Fi)'
                       : ''
                     : ' (Wi-Fi safe)'}
+                  <div className="font-sans font-normal text-[10px] text-black/70">
+                    Auto-syncs with ADC tab (<code className="font-mono">adc_oneshot</code>) when saved as analog/ADC.
+                  </div>
                 </div>
               )}
               {pinCap.inputOnly && (

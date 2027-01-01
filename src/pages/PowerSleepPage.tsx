@@ -59,8 +59,8 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
     { id: 'ext1', label: 'EXT1 (Multi RTC GPIO)', supported: chip.features.supportsExt1 },
     {
       id: 'gpio_wakeup',
-      label: 'GPIO Deep-Sleep Wakeup (RISC-V)',
-      supported: chip.features.supportsGpioDeepSleepWakeup,
+      label: cfg.mode === 'light' ? 'GPIO Light-Sleep Wakeup' : 'GPIO Deep-Sleep Wakeup (RISC-V)',
+      supported: cfg.mode === 'light' || chip.features.supportsGpioDeepSleepWakeup,
     },
     { id: 'touch', label: 'Touch Sensor', supported: chip.features.touch },
     {
@@ -162,10 +162,13 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
 
           {/* Duty-Cycle Calculator Inputs */}
           <div className="space-y-3">
-            <div className="text-xs font-extrabold uppercase">Battery Life Parameters (Static Estimate)</div>
+            <div className="text-xs font-extrabold uppercase">Battery &amp; Timer Parameters</div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold mb-1">Battery Capacity (mAh)</label>
+                <label className="flex items-center justify-between gap-1 text-[11px] font-bold mb-1">
+                  <span>Battery Capacity (mAh)</span>
+                  <span className="font-mono text-[9.5px] font-semibold text-slate-500">REF</span>
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -175,7 +178,10 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold mb-1">Active Current (mA)</label>
+                <label className="flex items-center justify-between gap-1 text-[11px] font-bold mb-1">
+                  <span>Active Current (mA)</span>
+                  <span className="font-mono text-[9.5px] font-semibold text-slate-500">EST</span>
+                </label>
                 <input
                   type="number"
                   min={0.1}
@@ -186,7 +192,10 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold mb-1">Sleep Current (µA)</label>
+                <label className="flex items-center justify-between gap-1 text-[11px] font-bold mb-1">
+                  <span>Sleep Current (µA)</span>
+                  <span className="font-mono text-[9.5px] font-semibold text-slate-500">EST</span>
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -197,7 +206,10 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold mb-1">Active Duration (ms)</label>
+                <label className="flex items-center justify-between gap-1 text-[11px] font-bold mb-1">
+                  <span>Active Duration (ms)</span>
+                  <span className="font-mono text-[9.5px] font-semibold text-slate-500">EST</span>
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -208,7 +220,10 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
                 />
               </div>
               <div className="col-span-2">
-                <label className="block text-[11px] font-bold mb-1">Sleep Duration (ms)</label>
+                <label className="flex items-center justify-between gap-1 text-[11px] font-bold mb-1">
+                  <span>Sleep Duration (ms)</span>
+                  <span className="font-mono text-[9.5px] font-bold text-emerald-700">FIRMWARE TIMER</span>
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -219,6 +234,9 @@ export function PowerSleepPage({ state, chip, onUpdateSleep }: PowerSleepPagePro
                 />
               </div>
             </div>
+            <p className="text-[10.5px] text-slate-600 leading-snug">
+              <strong className="font-mono">FIRMWARE TIMER</strong> sets <code className="font-mono">esp_sleep_enable_timer_wakeup()</code> when Timer is checked. <strong className="font-mono">REF / EST</strong> fields compute the static battery estimate and appear as header reference comments.
+            </p>
 
             <div className="p-3 rounded-lg border-2 border-black bg-[#E0F7FA] flex items-center justify-between font-mono text-xs font-bold">
               <span>Average Current Draw (est.)</span>

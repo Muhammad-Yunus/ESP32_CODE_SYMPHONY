@@ -482,6 +482,50 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
     } else {
       db.insert(schema.pinAssignments).values({ id: uid(), projectId, ...parsed.data }).run();
     }
+
+    // Keep ADC config table 1:1 synchronized with Pinout analog/ADC assignments
+    const profile = getChipProfile(proj.chipTarget);
+    const pinCap = profile.pins.find((cp) => cp.gpio === parsed.data.gpioNum);
+    const isAdcAssignment =
+      Boolean(pinCap?.adc) &&
+      (parsed.data.ioMode === 'analog' ||
+        parsed.data.peripheral === 'ADC1' ||
+        parsed.data.peripheral === 'ADC2' ||
+        /^ADC[12]_CH\d+/.test(parsed.data.signal));
+    const existingAdc = db
+      .select()
+      .from(schema.adcConfigs)
+      .where(and(eq(schema.adcConfigs.projectId, projectId), eq(schema.adcConfigs.gpioNum, parsed.data.gpioNum)))
+      .get();
+    if (isAdcAssignment && pinCap?.adc) {
+      if (!existingAdc) {
+        db.insert(schema.adcConfigs)
+          .values({
+            id: uid(),
+            projectId,
+            unit: pinCap.adc.unit,
+            channel: pinCap.adc.channel,
+            gpioNum: parsed.data.gpioNum,
+            attenuation: '12dB',
+            bitWidth: 12,
+            enableCali: true,
+          })
+          .run();
+        logger.info('config', 'Auto-created ADC config from Pinout assignment', {
+          projectId,
+          gpioNum: parsed.data.gpioNum,
+          unit: pinCap.adc.unit,
+          channel: pinCap.adc.channel,
+        });
+      }
+    } else if (existingAdc) {
+      db.delete(schema.adcConfigs).where(eq(schema.adcConfigs.id, existingAdc.id)).run();
+      logger.info('config', 'Removed stale ADC config after Pinout changed to non-analog', {
+        projectId,
+        gpioNum: parsed.data.gpioNum,
+      });
+    }
+
     touchProject(projectId);
     logger.info('config', 'Updated pin assignment', {
       projectId,
@@ -505,6 +549,9 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
     }
     db.delete(schema.pinAssignments)
       .where(and(eq(schema.pinAssignments.projectId, projectId), eq(schema.pinAssignments.gpioNum, gpioNum)))
+      .run();
+    db.delete(schema.adcConfigs)
+      .where(and(eq(schema.adcConfigs.projectId, projectId), eq(schema.adcConfigs.gpioNum, gpioNum)))
       .run();
     touchProject(projectId);
     logger.info('config', 'Deleted pin assignment', { projectId, gpioNum });
