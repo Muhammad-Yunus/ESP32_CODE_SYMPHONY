@@ -5,6 +5,7 @@ import { ModuleTabs, type StudioTab } from './components/ModuleTabs.tsx';
 import { BottomTerminal, type TerminalLine } from './components/BottomTerminal.tsx';
 import { CodePreviewModal } from './components/CodePreviewModal.tsx';
 import { ReverseSyncModal } from './components/ReverseSyncModal.tsx';
+import { GenerateSkillsModal } from './components/GenerateSkillsModal.tsx';
 import { NewProjectModal, type CreateProjectPayload, type NewProjectMode } from './components/NewProjectModal.tsx';
 import { ProjectsHomePage } from './pages/ProjectsHomePage.tsx';
 import { BoardSelectorPage } from './pages/BoardSelectorPage.tsx';
@@ -18,6 +19,7 @@ import type {
   IdfEnvStatus,
   ProjectFullState,
   ProjectRecord,
+  SkillsInstallOptions,
   WsServerMessage,
 } from '../shared/types.ts';
 
@@ -41,6 +43,7 @@ export default function App() {
   const [preserveUserCode, setPreserveUserCode] = useState(true);
   const [previewArtifact, setPreviewArtifact] = useState<GeneratedArtifact | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [skillsModalOpen, setSkillsModalOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectMode, setNewProjectMode] = useState<NewProjectMode>('empty');
 
@@ -182,14 +185,20 @@ export default function App() {
 
   const handleGenerateCode = async () => {
     if (!state) return;
+    setSkillsModalOpen(true);
+  };
+
+  const executeGenerateCode = async (skills: SkillsInstallOptions) => {
+    if (!state) return;
     setIsBusy(true);
     setTerminalOpen(true);
     try {
-      const res = await api.syncWorkspace(state.project.id, preserveUserCode);
+      const res = await api.syncWorkspace(state.project.id, preserveUserCode, skills);
       const updated = await api.getProject(state.project.id);
       setState(updated);
       await refreshArtifacts(state.project.id, preserveUserCode);
       const extra: string[] = [];
+      if (res.installedSkills?.length) extra.push(`+${res.installedSkills.length} skill file(s)`);
       if (res.removedFiles?.length) extra.push(`${res.removedFiles.length} removed`);
       if (res.backedUpFiles?.length) extra.push(`${res.backedUpFiles.length} backed up`);
       if (res.skippedFiles?.length) extra.push(`${res.skippedFiles.length} skipped`);
@@ -616,6 +625,16 @@ export default function App() {
 
       {/* Modals */}
       <CodePreviewModal artifact={previewArtifact} onClose={() => setPreviewArtifact(null)} />
+      {state && activeChip && (
+        <GenerateSkillsModal
+          open={skillsModalOpen}
+          project={state.project}
+          chip={activeChip}
+          isBusy={isBusy}
+          onClose={() => setSkillsModalOpen(false)}
+          onConfirm={executeGenerateCode}
+        />
+      )}
       {state && (
         <ReverseSyncModal
           open={importOpen}

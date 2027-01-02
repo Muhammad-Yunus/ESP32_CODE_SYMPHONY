@@ -20,6 +20,7 @@ import {
   writeArtifactsToWorkspace,
 } from '../services/codegen.ts';
 import { buildZipArchive } from '../services/zipBuilder.ts';
+import { writeSkillArtifactsToWorkspace } from '../services/skillsGenerator.ts';
 import { importPartitionsCsv, importSdkconfigText } from '../services/kconfigSync.ts';
 import {
   detectIdfEnvironment,
@@ -1207,17 +1208,40 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
       return;
     }
     const preserveUserCode = req.body?.preserveUserCode !== false;
+    const skillsSchema = z
+      .object({
+        enabled: z.boolean(),
+        targets: z.array(z.enum(['opensource', 'claude', 'antigravity'])).default([]),
+      })
+      .optional();
+    const parsedSkills = skillsSchema.safeParse(req.body?.skills);
+    const skillTargets =
+      parsedSkills.success && parsedSkills.data?.enabled
+        ? parsedSkills.data.targets
+        : [];
     try {
       const safeDir = resolveSafeWorkspacePath(state.project.workspacePath);
       fs.mkdirSync(safeDir, { recursive: true });
       const result = writeArtifactsToWorkspace(safeDir, state, preserveUserCode);
+      let installedSkills: string[] = [];
+      let backedUpSkills: string[] = [];
+      if (skillTargets.length > 0) {
+        const skillRes = writeSkillArtifactsToWorkspace(safeDir, state, skillTargets, result.backupDir);
+        installedSkills = skillRes.installedSkills;
+        backedUpSkills = skillRes.backedUpSkills;
+      }
       const durationMs = Date.now() - startTime;
       const summaryParts = [
         `Synced ${result.writtenFiles.length} ESP-IDF files (${result.changedFiles.length} updated, ${result.unchangedFiles.length} unchanged) to ${safeDir}`,
         `${result.preservedBlocksCount} USER CODE block(s) preserved`,
       ];
+      if (installedSkills.length > 0) {
+        summaryParts.push(`installed skills: ${installedSkills.join(', ')}`);
+      }
       if (result.removedFiles.length > 0) summaryParts.push(`${result.removedFiles.length} obsolete removed`);
-      if (result.backedUpFiles.length > 0) summaryParts.push(`${result.backedUpFiles.length} backed up`);
+      if (result.backedUpFiles.length + backedUpSkills.length > 0) {
+        summaryParts.push(`${result.backedUpFiles.length + backedUpSkills.length} backed up`);
+      }
       if (result.skippedFiles.length > 0) summaryParts.push(`${result.skippedFiles.length} skipped`);
       if (result.kconfigAdjustments.length > 0) {
         summaryParts.push(`${result.kconfigAdjustments.length} Kconfig adjustment(s)`);
@@ -1261,11 +1285,12 @@ export function createApiRouter(broadcast: (msg: WsServerMessage) => void): Rout
         changedFiles: result.changedFiles,
         unchangedFiles: result.unchangedFiles,
         removedFiles: result.removedFiles,
-        backedUpFiles: result.backedUpFiles,
+        backedUpFiles: [...result.backedUpFiles, ...backedUpSkills],
         skippedFiles: result.skippedFiles,
         orphanedUserBlocks: result.orphanedUserBlocks,
         preservedBlocksCount: result.preservedBlocksCount,
         kconfigAdjustments: result.kconfigAdjustments,
+        installedSkills,
         staleSdkconfig: result.staleSdkconfig,
         ...(result.backupDir ? { backupDir: result.backupDir } : {}),
         warnings: result.warnings,

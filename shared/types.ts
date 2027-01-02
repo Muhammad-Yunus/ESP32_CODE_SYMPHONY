@@ -358,6 +358,13 @@ export interface GeneratedArtifact {
   orphanedUserBlocks?: string[];
 }
 
+export type SkillTarget = 'opensource' | 'claude' | 'antigravity';
+
+export interface SkillsInstallOptions {
+  enabled: boolean;
+  targets: SkillTarget[];
+}
+
 export interface CompilerDiagnostic {
   file: string;
   line: number;

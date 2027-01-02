@@ -5,6 +5,7 @@ import type {
   IdfEnvStatus,
   ProjectFullState,
   ProjectRecord,
+  SkillsInstallOptions,
   WsServerMessage,
 } from '../../shared/types.ts';
 import type { ProjectPresetId } from '../../shared/projectPresets.ts';
@@ -181,7 +182,7 @@ export const api = {
     jsonReq<{ artifacts: GeneratedArtifact[]; workspacePath: string; workspaceWarning?: string }>(
       `/api/projects/${projectId}/artifacts?preserve=${preserve}`
     ),
-  syncWorkspace: (projectId: string, preserveUserCode = true) =>
+  syncWorkspace: (projectId: string, preserveUserCode = true, skills?: SkillsInstallOptions) =>
     jsonReq<{
       ok: boolean;
       workspacePath: string;
@@ -191,12 +192,13 @@ export const api = {
       skippedFiles?: string[];
       orphanedUserBlocks?: string[];
       preservedBlocksCount: number;
+      installedSkills?: string[];
       staleSdkconfig?: boolean;
       backupDir?: string;
       warnings?: string[];
     }>(
       `/api/projects/${projectId}/sync`,
-      { method: 'POST', body: JSON.stringify({ preserveUserCode }) }
+      { method: 'POST', body: JSON.stringify({ preserveUserCode, ...(skills ? { skills } : {}) }) }
     ),
   getDownloadUrl: (projectId: string, preserve = true) =>
     `/api/projects/${encodeURIComponent(projectId)}/download?preserve=${preserve}`,
